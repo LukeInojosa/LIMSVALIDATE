@@ -29,11 +29,113 @@ type
     procedure Free;
   end;
 
+  function ValidateProperties(AObject: TObject): TValidateResults;
 implementation
 
 uses
   GBJSON.RTTI,
   GBJSON.Serializer;
+
+function ValidateObject(AObject: TObject; AVisited: TList<TObject>): TValidateResults;
+var
+  lProp           : TRttiProperty;
+  lAttribute      : TCustomAttribute;
+  lValidateResult : TValidateResult;
+  lItem           : TList<String>;
+  lObject         : TObject;
+  lNested         : TValidateResults;
+  lPair           : TPair<String, TList<String>>;
+begin
+  Result := nil;
+
+  if not Assigned(AObject) then Exit;
+
+  // guard against circular references (A -> B -> A)
+  if AVisited.Contains(AObject) then Exit;
+  AVisited.Add(AObject);
+
+  try
+    try
+      for lProp in TGBRTTI.GetInstance.GetType(AObject.ClassType).GetProperties do
+      begin
+        // nested objects: validate recursively and prefix the keys with the property name
+        if lProp.IsObject then
+        begin
+          if not lProp.IsReadable then continue;
+
+          lObject  := lProp.GetValue(AObject).AsObject;
+          lNested  := ValidateObject(lObject, AVisited);
+
+          if not Assigned(lNested) then continue;
+
+          try
+            if not Assigned(Result) then
+              Result := TValidateResults.Create([doOwnsValues]);
+
+            // copy the lists: lNested owns its own and frees them below
+            for lPair in lNested do
+              Result.Add(lProp.Name + '.' + lPair.Key, TList<String>.Create(lPair.Value));
+          finally
+            lNested.Free;
+          end;
+
+          continue;
+        end;
+
+        for lAttribute in lProp.GetAttributes do
+        begin
+          // search for Validations Custom Attributes
+          if not (lAttribute is TCustomAttributeValidation) then continue;
+
+          // if find, validate field and return validation result
+          lValidateResult := TCustomAttributeValidation(lAttribute).Check(AObject, lProp);
+
+          // if validate result is empty, then pass
+          if(lValidateResult.Key.Trim.IsEmpty or lValidateResult.Value.Trim.IsEmpty)then
+            continue;
+
+          // create validate results if not exists
+          if not Assigned(Result) then
+            Result := TValidateResults.Create([doOwnsValues]);
+
+          // verify if validate result is register to the property name
+          if Result.TryGetValue(lValidateResult.Key, lItem) then
+          begin
+            // if so , insert new validation observation in
+            lItem.Add(lValidateResult.Value);
+            continue;
+          end;
+
+          // else , create new validation result
+          lItem := TList<String>.Create;
+          lItem.Add(lValidateResult.Value);
+
+          Result.Add(
+            lValidateResult.Key,
+            lItem);
+        end;
+      end;
+    except
+      // never leak a half-built result if a validation raises
+      FreeAndNil(Result);
+      raise;
+    end;
+  finally
+    AVisited.Remove(AObject);
+  end;
+end;
+
+function ValidateProperties(AObject: TObject): TValidateResults;
+var
+  lVisited: TList<TObject>;
+begin
+  lVisited := TList<TObject>.Create;
+  try
+    Result := ValidateObject(AObject, lVisited);
+  finally
+    lVisited.Free;
+  end;
+end;
 
 { Parser<T> }
 
@@ -62,57 +164,8 @@ begin
 end;
 
 function Parser<T>.ValidateFields: TValidateResults;
-var
-  lProp: TRttiProperty;
-  lAttribute: TCustomAttribute;
-  lValidateResult : TValidateResult;
-  lItem: TList<String>;
 begin
-  Result := TValidateResults.Create([doOwnsValues]);
-
-  if not Assigned(Self.data) then
-  begin
-    lItem := TList<String>.Create;
-    lItem.Add('data is empty');
-
-    Result.Add('#', lItem);
-    Exit;
-  end;
-
-  for lProp in TGBRTTI.GetInstance.GetType(Self.data.ClassType).GetProperties do
-  begin
-    for lAttribute in lProp.GetAttributes do
-    begin
-      // search for Validations Custom Attributes
-      if not (lAttribute is TCustomAttributeValidation) then continue;
-
-      // if find, validate field and return validation result
-      lValidateResult := TCustomAttributeValidation(lAttribute).Check(Self.data, lProp);
-
-      // if validate result is empty, then pass
-      if(lValidateResult.Key.Trim.IsEmpty or lValidateResult.Value.Trim.IsEmpty)then
-        continue;
-
-      // if validate result is not empty
-      lItem := nil;
-
-      // verify if validate result is register to the property name
-      if Result.TryGetValue(lValidateResult.Key,lItem) then
-      begin
-        // if so , insert new validation observation in
-        lItem.Add(lValidateResult.Value);
-        continue;
-      end;
-
-      // else , create new validation result
-      lItem := TList<String>.Create;
-      lItem.Add(lValidateResult.Value);
-
-      Result.Add(
-        lValidateResult.Key,
-        lItem);
-    end;
-  end;
+  Result := ValidateProperties(Self.data);
 end;
 
 class operator Parser<T>.Implicit(AValue: T): Parser<T>;

@@ -1,0 +1,11 @@
+{
+	"name": "LIMSVALIDATE",
+	"description": "",
+	"version": "1.0.0",
+	"homepage": "",
+	"mainsrc": "./src",
+	"projects": [],
+	"dependencies": {
+		"https://github.com/LukeInojosa/GBJSON.git": "^1.0.0"
+	}
+}

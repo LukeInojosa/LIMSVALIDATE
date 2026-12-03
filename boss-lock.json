@@ -1,0 +1,14 @@
+{
+	"hash": "d41d8cd98f00b204e9800998ecf8427e",
+	"updated": "2026-12-02T13:23:14.2931059-03:00",
+	"installedModules": {
+		"https://github.com/lukeinojosa/gbjson.git": {
+			"name": "GBJSON.git",
+			"version": "1.0.0",
+			"hash": "f4db597c6a5ce69a4423aa556ee91e15",
+			"artifacts": {},
+			"failed": false,
+			"changed": false
+		}
+	}
+}

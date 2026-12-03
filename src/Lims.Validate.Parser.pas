@@ -1,4 +1,4 @@
-unit TypesLims;
+unit Lims.Validate.Parser;
 
 interface
 
@@ -9,7 +9,7 @@ uses
   System.SysUtils,
   System.Rtti,
   System.JSON,
-  TypesAttributesLims;
+  Lims.Validate.Attributes;
 
 type
   /// <summary>
@@ -36,6 +36,29 @@ uses
   GBJSON.RTTI,
   GBJSON.Serializer;
 
+/// <summary>
+///   Moves the errors of ANested into AResult, prefixing every key.
+///   ANested is freed. AResult is created when needed.
+/// </summary>
+procedure MergeResults(var AResult: TValidateResults; ANested: TValidateResults;
+  const APrefix: String);
+var
+  lPair: TPair<String, TList<String>>;
+begin
+  if not Assigned(ANested) then Exit;
+
+  try
+    if not Assigned(AResult) then
+      AResult := TValidateResults.Create([doOwnsValues]);
+
+    // copy the lists: ANested owns its own and frees them below
+    for lPair in ANested do
+      AResult.Add(APrefix + '.' + lPair.Key, TList<String>.Create(lPair.Value));
+  finally
+    ANested.Free;
+  end;
+end;
+
 function ValidateObject(AObject: TObject; AVisited: TList<TObject>): TValidateResults;
 var
   lProp           : TRttiProperty;
@@ -43,8 +66,8 @@ var
   lValidateResult : TValidateResult;
   lItem           : TList<String>;
   lObject         : TObject;
-  lNested         : TValidateResults;
-  lPair           : TPair<String, TList<String>>;
+  lItems          : TValue;
+  I               : Integer;
 begin
   Result := nil;
 
@@ -63,24 +86,38 @@ begin
         begin
           if not lProp.IsReadable then continue;
 
-          lObject  := lProp.GetValue(AObject).AsObject;
-          lNested  := ValidateObject(lObject, AVisited);
-
-          if not Assigned(lNested) then continue;
-
-          try
-            if not Assigned(Result) then
-              Result := TValidateResults.Create([doOwnsValues]);
-
-            // copy the lists: lNested owns its own and frees them below
-            for lPair in lNested do
-              Result.Add(lProp.Name + '.' + lPair.Key, TList<String>.Create(lPair.Value));
-          finally
-            lNested.Free;
-          end;
+          MergeResults(Result,
+            ValidateObject(lProp.GetValue(AObject).AsObject, AVisited),
+            lProp.JSONName);
 
           continue;
         end;
+
+        // TList<T>, TObjectList<T> and arrays of objects: validate each item as "name[index].key".
+        // Collections of simple types have no items to descend into; they are validated
+        // by the attributes declared on the collection itself (below).
+        lItems := TValue.Empty;
+
+        if lProp.IsList and lProp.IsReadable then
+        begin
+          lObject := lProp.GetValue(AObject).AsObject;
+          if Assigned(lObject) then
+            lItems := lObject.InvokeMethod('ToArray', []);
+        end
+        else if lProp.IsArray and lProp.IsReadable and
+          ((lProp.PropertyType is TRttiDynamicArrayType) or
+           (lProp.PropertyType is TRttiArrayType)) then
+          lItems := lProp.GetValue(AObject);
+
+        if (not lItems.IsEmpty) and lItems.IsArray then
+          for I := 0 to Pred(lItems.GetArrayLength) do
+          begin
+            if not lItems.GetArrayElement(I).IsObject then Break;
+
+            MergeResults(Result,
+              ValidateObject(lItems.GetArrayElement(I).AsObject, AVisited),
+              Format('%s[%d]', [lProp.JSONName, I]));
+          end;
 
         for lAttribute in lProp.GetAttributes do
         begin

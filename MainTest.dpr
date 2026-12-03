@@ -11,10 +11,9 @@ uses
   DUnitX.Loggers.Console,
   DUnitX.Loggers.Xml.NUnit,
   DUnitX.TestFramework,
-  TypesLims in 'src\TypesLims.pas',
+  Lims.Validate.Parser in 'src\Lims.Validate.Parser.pas',
   Tests in 'tests\Tests.pas',
-  TypesAttributesLims in 'src\TypesAttributesLims.pas',
-  TypesHelpersLims in 'src\TypesHelpersLims.pas';
+  Lims.Validate.Attributes in 'src\Lims.Validate.Attributes.pas';
 
 var
   runner : ITestRunner;

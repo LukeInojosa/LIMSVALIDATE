@@ -9,6 +9,42 @@ uses
   Lims.Validate.Attributes;
 
 type
+  // ---- custom validators (the same ones shown in the README) ----
+
+  /// <summary>String must start with the given prefix.</summary>
+  StartsWith = class(TCustomAttributeValidation)
+  private
+    FPrefix: String;
+  public
+    constructor Create(const APrefix: String);
+    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+  end;
+
+  /// <summary>Integer must be a multiple of the given factor.</summary>
+  MultipleOf = class(TCustomAttributeValidation)
+  private
+    FFactor: Int64;
+  public
+    constructor Create(AFactor: Int64);
+    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
+    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
+  end;
+
+  TPedidoCustom = class
+  private
+    Fcodigo: string;
+    Fquantidade: Integer;
+    Flotes: TArray<Integer>;
+  public
+    [StartsWith('PED-')]
+    property codigo: string read Fcodigo write Fcodigo;
+    [MultipleOf(5)]
+    property quantidade: Integer read Fquantidade write Fquantidade;
+    // arrays are validated item by item, with no extra code in the validator
+    [MultipleOf(5)]
+    property lotes: TArray<Integer> read Flotes write Flotes;
+  end;
+
   TUsuario = class
   private
     Fnome: string;
@@ -256,6 +292,12 @@ type
     procedure StaticArrayIsValidated;
     [Test]
     procedure ArrayOfObjectsIsValidated;
+    [Test]
+    procedure CustomValidatorOnString;
+    [Test]
+    procedure CustomValidatorOnIntegerAndArray;
+    [Test]
+    procedure CustomValidatorWorksFromJson;
   end;
 
 implementation
@@ -270,6 +312,43 @@ begin
   Fcliente.Free;
   Fproduto.Free;
   inherited;
+end;
+
+{ StartsWith }
+
+constructor StartsWith.Create(const APrefix: String);
+begin
+  FPrefix := APrefix;
+end;
+
+function StartsWith.Check(AFieldName: String; AValue: String): TValidateResult;
+begin
+  Result := Default(TValidateResult); // valid
+
+  if not AValue.StartsWith(FPrefix) then
+    Result := TValidateResult.Create(AFieldName,
+      Format('value must start with "%s"', [FPrefix]));
+end;
+
+{ MultipleOf }
+
+constructor MultipleOf.Create(AFactor: Int64);
+begin
+  FFactor := AFactor;
+end;
+
+function MultipleOf.Check(AFieldName: String; AValue: Integer): TValidateResult;
+begin
+  Result := Self.Check(AFieldName, Int64(AValue));
+end;
+
+function MultipleOf.Check(AFieldName: String; AValue: Int64): TValidateResult;
+begin
+  Result := Default(TValidateResult); // valid
+
+  if AValue mod FFactor <> 0 then
+    Result := TValidateResult.Create(AFieldName,
+      Format('value must be a multiple of %d', [FFactor]));
 end;
 
 { TWrapper }
@@ -1012,6 +1091,63 @@ begin
     Assert.AreEqual('', ErrorOf(lW, 'arr[0].nome'));
   finally
     lW.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorOnString;
+var
+  lP: TPedidoCustom;
+begin
+  lP := TPedidoCustom.Create;
+  try
+    lP.quantidade := 10;
+
+    lP.codigo := 'PED-1';
+    Assert.AreEqual('', AllErrorKeys(lP));
+
+    lP.codigo := 'XYZ-1';
+    Assert.AreEqual('value must start with "PED-"', ErrorOf(lP, 'codigo'));
+  finally
+    lP.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorOnIntegerAndArray;
+var
+  lP: TPedidoCustom;
+begin
+  lP := TPedidoCustom.Create;
+  try
+    lP.codigo := 'PED-1';
+
+    lP.quantidade := 7;
+    Assert.AreEqual('value must be a multiple of 5', ErrorOf(lP, 'quantidade'));
+
+    lP.quantidade := 10;
+    lP.lotes := [5, 6, 10, 11];
+    Assert.AreEqual(
+      '[1] value must be a multiple of 5; [3] value must be a multiple of 5',
+      ErrorOf(lP, 'lotes'));
+  finally
+    lP.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorWorksFromJson;
+var
+  lPedido: Parser<TPedidoCustom>;
+  lResult: TValidateResults;
+begin
+  lPedido := '{"codigo": "X-1", "quantidade": 3, "lotes": [5, 7]}';
+  lResult := lPedido.ValidateFields;
+  try
+    Assert.IsNotNull(lResult);
+    Assert.IsTrue(lResult.ContainsKey('codigo'));
+    Assert.IsTrue(lResult.ContainsKey('quantidade'));
+    Assert.IsTrue(lResult.ContainsKey('lotes'));
+  finally
+    lResult.Free;
+    lPedido.Free;
   end;
 end;
 

@@ -4,12 +4,16 @@ Validação declarativa de campos para Delphi, baseada em atributos e integrada 
 [GBJSON](https://github.com/willder-root/GBJSON). Você marca as propriedades de uma classe com atributos
 (`[NotEmpty]`, `[Between(18,100)]`...), converte um JSON para a classe e recebe de volta os erros agrupados por campo.
 
+O foco do projeto é ser **fácil de estender**: criar um validador novo é herdar de uma classe e escrever uma função
+que devolve a mensagem de erro.
+
 - [Instalação](#instalação)
 - [Uso rápido](#uso-rápido)
 - [Atributos disponíveis](#atributos-disponíveis)
 - [Formato dos erros](#formato-dos-erros)
 - [Tipos suportados](#tipos-suportados)
 - [Criando seu próprio validador](#criando-seu-próprio-validador)
+- [Regras entre campos](#regras-entre-campos-ivalidatable)
 - [Rodando os testes](#rodando-os-testes)
 
 ## Instalação
@@ -80,7 +84,7 @@ lErros := ValidateProperties(meuObjeto);
 
 | Atributo | Tipos | O que valida |
 |---|---|---|
-| `[NotEmpty]` | string, array, lista | String não pode ser vazia/só espaços. Em array ou lista, precisa ter itens |
+| `[NotEmpty]` | string, array, lista | String não pode ser vazia/só espaços. Em array ou lista (inclusive de objetos), precisa ter itens |
 | `[Between(min, max)]` | inteiros, float, string | Valor dentro do intervalo. Em **string**, mede o **comprimento** |
 | `[Min(x)]` / `[Max(x)]` | inteiros, float | Valor maior/menor ou igual ao limite |
 | `[StringLength(min, max)]` | string | Comprimento dentro do intervalo |
@@ -94,8 +98,8 @@ Notas:
 - Os atributos de valor (`Min`, `Max`, `Between`) aceitam limites inteiros ou float. `Min(0.5)` em um `Integer`
   exige pelo menos 1.
 - Várias regras no mesmo campo são todas avaliadas; todas as mensagens aparecem.
-- `Min` e `Max` têm o mesmo nome de `System.Math.Min`/`Max`. Se uma unit usar `System.Math` junto com esta
-  biblioteca e der erro de compilação numa chamada `Min(a, b)`, qualifique: `System.Math.Min(a, b)`.
+- `Min` e `Max` são classes chamadas `MinAttribute` e `MaxAttribute` (o Delphi aceita `[Min(18)]` normalmente),
+  então não colidem com `System.Math.Min`/`Max`.
 - A classe se chama `StringLength` (e não `Length`) para não esconder `System.Length`.
 
 ## Formato dos erros
@@ -109,9 +113,10 @@ mensagens daquele campo.
 | Campo com `[JSONProp('nome_completo')]` | `nome_completo` (o nome que está no JSON) |
 | Objeto aninhado | `cliente.nome` |
 | Item de `TList<T>`, `TObjectList<T>` ou array de objetos | `itens[1].nome` |
+| Regra entre campos (`IValidatable`) | a chave que a regra escolher, com o mesmo prefixo do objeto |
 
-Em arrays e listas de tipos simples, **uma** entrada por campo reúne os erros dos itens, com o índice:
-`[1] value must be between 1 and 10; [3] value must be between 1 and 10`.
+Em arrays e listas de tipos simples, **uma** entrada por campo reúne a regra do array e os erros dos itens, com o
+índice: `at most 2 items; [1] value must be between 1 and 10; [3] value must be between 1 and 10`.
 
 Objetos já visitados na cadeia atual são ignorados, então referências circulares não causam laço infinito.
 
@@ -119,41 +124,67 @@ Objetos já visitados na cadeia atual são ignorados, então referências circul
 
 | Tipo da propriedade | Comportamento |
 |---|---|
-| `string`, `Integer`, `Int64`, `Double`/`Extended` | Validado |
-| `TArray<T>`, array estático (de tipos simples) | Validado item a item |
-| `TList<T>`, `TObjectList<T>` (de tipos simples) | Validado item a item |
-| Objetos, listas e arrays de objetos | Validados recursivamente (cada campo pelos seus atributos) |
-| Enum, `Boolean`, `TDateTime`, `set` | Ignorados (sem erro) |
-| Outros (record, variant, interface...) com atributo | Lança exceção, avisando propriedade e tipo |
+| `string` | Validado (`ValidateString`) |
+| `Integer`, `Int64` e demais inteiros | Validado (`ValidateInteger`) |
+| `Double`, `Single`, `Extended`, `Currency` | Validado (`ValidateFloat`) |
+| `Boolean` | `ValidateBoolean`. Os atributos prontos ignoram |
+| `TDateTime`, `TDate`, `TTime` | `ValidateDateTime`. Os atributos prontos ignoram |
+| `TArray<T>`, array estático, `TList<T>`, `TObjectList<T>` | Regra do array (`ValidateCount`) e depois cada item pelo método do seu tipo |
+| Objetos, listas e arrays de objetos | Campos validados recursivamente. O próprio atributo da propriedade vai para `ValidateValue` |
+| Enum, `set` | `ValidateValue`. Os atributos prontos ignoram |
+| Outros (record, variant, interface...) | Lança exceção, avisando atributo e tipo, a menos que o validador trate em `ValidateValue` |
 
 Limitações conhecidas: uma lista `nil` não é validada (um array `nil` é tratado como vazio), e arrays estáticos
 multidimensionais não são suportados.
 
 ## Criando seu próprio validador
 
-Todo validador herda de `TCustomAttributeValidation`. A classe base já cuida de ler a propriedade por RTTI,
-despachar pelo tipo e validar arrays/listas item a item. O seu validador só precisa dizer **o que é um valor
-inválido**.
+Todo validador herda de `TCustomAttributeValidation`. A classe base lê a propriedade por RTTI, escolhe o método
+certo pelo tipo, percorre arrays e listas e monta o resultado com o nome do campo. O seu validador só precisa dizer
+**qual é a mensagem de erro de um valor inválido**.
 
-### Passo a passo
+### Em 3 passos
 
 1. Herde de `TCustomAttributeValidation`.
-2. Guarde os parâmetros do atributo em campos, preenchidos no construtor.
-3. Sobrescreva (`overload; override;`) **somente** os `Check` dos tipos que fazem sentido para o seu validador:
+2. Sobrescreva (`override`) **só** o método do tipo que interessa. Devolva `''` se o valor é válido, ou a mensagem
+   de erro se é inválido.
+3. Use o atributo na propriedade: `[SeuAtributo]` ou `[SeuAtributo(parametros)]`.
 
-   | Overload | Chamado para |
-   |---|---|
-   | `Check(AFieldName: String; AValue: String)` | `string` |
-   | `Check(AFieldName: String; AValue: Integer)` | `Integer` |
-   | `Check(AFieldName: String; AValue: Int64)` | `Int64` |
-   | `Check(AFieldName: String; AValue: Extended)` | `Double`, `Extended`... |
+Modelo para copiar (sem parâmetros, não precisa de construtor):
 
-   Os tipos que você não sobrescrever são simplesmente ignorados (sempre válidos).
-4. Retorne `Default(TValidateResult)` se o valor é válido, ou
-   `TValidateResult.Create(AFieldName, 'mensagem')` se é inválido.
-5. Use o atributo na propriedade: `[SeuAtributo(parametros)]`.
+```pascal
+type
+  /// <summary>Descrição do que valida.</summary>
+  MeuValidador = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
 
-### Exemplo 1: validador de string
+function MeuValidador.ValidateString(const AValue: String): String;
+begin
+  Result := '';                              // válido
+
+  if <o valor é inválido> then
+    Result := 'mensagem do erro';
+end;
+```
+
+### Qual método sobrescrever
+
+| Método | Chamado para |
+|---|---|
+| `ValidateString(const AValue: String)` | `string` |
+| `ValidateInteger(const AValue: Int64)` | `Integer`, `Int64`, `Byte`, `Word`... (sempre como `Int64`) |
+| `ValidateFloat(const AValue: Extended)` | `Double`, `Single`, `Extended`, `Currency` |
+| `ValidateBoolean(const AValue: Boolean)` | `Boolean` |
+| `ValidateDateTime(const AValue: TDateTime)` | `TDateTime`, `TDate`, `TTime` |
+| `ValidateValue(const AValue: TValue)` | todo o resto: enum, `set`, objetos (inclusive `nil`), records... |
+| `ValidateCount(const ACount: Integer)` | o **array/lista inteiro** (número de itens), antes dos itens |
+
+Todos retornam `String`. Os que você não sobrescrever são sempre válidos. Cada método tem um nome próprio, então não
+há `overload` nem ambiguidade de tipo (`Integer` × `Int64` × `Double`).
+
+### Exemplo 1: string, com parâmetro
 
 ```pascal
 type
@@ -163,7 +194,7 @@ type
     FPrefix: String;
   public
     constructor Create(const APrefix: String);
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
   end;
 
 constructor StartsWith.Create(const APrefix: String);
@@ -171,19 +202,18 @@ begin
   FPrefix := APrefix;
 end;
 
-function StartsWith.Check(AFieldName: String; AValue: String): TValidateResult;
+function StartsWith.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult); // válido
+  Result := '';
 
   if not AValue.StartsWith(FPrefix) then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must start with "%s"', [FPrefix]));
+    Result := Format('value must start with "%s"', [FPrefix]);
 end;
 ```
 
-### Exemplo 2: validador numérico
+### Exemplo 2: número
 
-Como `Integer` e `Int64` são overloads diferentes, o mais simples é implementar um e encaminhar o outro:
+`ValidateInteger` recebe qualquer tipo inteiro. Para valer também para `Double`, implemente `ValidateFloat`:
 
 ```pascal
 type
@@ -193,8 +223,7 @@ type
     FFactor: Int64;
   public
     constructor Create(AFactor: Int64);
-    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
+    function ValidateInteger(const AValue: Int64): String; override;
   end;
 
 constructor MultipleOf.Create(AFactor: Int64);
@@ -202,18 +231,91 @@ begin
   FFactor := AFactor;
 end;
 
-function MultipleOf.Check(AFieldName: String; AValue: Integer): TValidateResult;
+function MultipleOf.ValidateInteger(const AValue: Int64): String;
 begin
-  Result := Self.Check(AFieldName, Int64(AValue));
-end;
-
-function MultipleOf.Check(AFieldName: String; AValue: Int64): TValidateResult;
-begin
-  Result := Default(TValidateResult); // válido
+  Result := '';
 
   if AValue mod FFactor <> 0 then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must be a multiple of %d', [FFactor]));
+    Result := Format('value must be a multiple of %d', [FFactor]);
+end;
+```
+
+### Exemplo 3: data e boolean
+
+```pascal
+type
+  /// <summary>Data precisa ser futura.</summary>
+  FutureDate = class(TCustomAttributeValidation)
+  public
+    function ValidateDateTime(const AValue: TDateTime): String; override;
+  end;
+
+  /// <summary>Boolean precisa ser True (ex.: aceite dos termos).</summary>
+  MustBeTrue = class(TCustomAttributeValidation)
+  public
+    function ValidateBoolean(const AValue: Boolean): String; override;
+  end;
+
+function FutureDate.ValidateDateTime(const AValue: TDateTime): String;
+begin
+  Result := '';
+  if AValue <= Now then
+    Result := 'date must be in the future';
+end;
+
+function MustBeTrue.ValidateBoolean(const AValue: Boolean): String;
+begin
+  Result := '';
+  if not AValue then
+    Result := 'must be accepted';
+end;
+```
+
+### Exemplo 4: enum, objeto e outros tipos (`TValue`)
+
+Para tipos sem método próprio, o valor chega como `TValue`. Use `AValue.Kind` e `AsOrdinal`, `AsObject`,
+`AsExtended`... para inspecioná-lo. Um objeto `nil` chega como `TValue` vazio (`IsEmpty`):
+
+```pascal
+type
+  /// <summary>Objeto não pode ser nil.</summary>
+  NotNil = class(TCustomAttributeValidation)
+  public
+    function ValidateValue(const AValue: TValue): String; override;
+  end;
+
+function NotNil.ValidateValue(const AValue: TValue): String;
+begin
+  Result := '';
+  if AValue.IsEmpty then
+    Result := 'value is required';
+end;
+```
+
+Se o seu validador receber um tipo que não suporta, lance uma exceção (uso incorreto do atributo, não dado
+inválido). Os atributos prontos fazem isso em `ValidateValue` para tipos como record e variant.
+
+### Exemplo 5: regra para o array inteiro
+
+`ValidateCount` recebe o número de itens e roda antes de os itens serem validados. Os erros dos itens continuam
+sendo reportados junto:
+
+```pascal
+type
+  /// <summary>Array/lista pode ter no máximo N itens.</summary>
+  MaxItems = class(TCustomAttributeValidation)
+  private
+    FMax: Integer;
+  public
+    constructor Create(AMax: Integer);
+    function ValidateCount(const ACount: Integer): String; override;
+  end;
+
+function MaxItems.ValidateCount(const ACount: Integer): String;
+begin
+  Result := '';
+  if ACount > FMax then
+    Result := Format('at most %d items', [FMax]);
 end;
 ```
 
@@ -233,8 +335,9 @@ type
     [MultipleOf(5)]
     property quantidade: Integer read Fquantidade write Fquantidade;
 
-    // arrays e listas funcionam sem código extra: cada item passa pelo Check
+    // arrays e listas funcionam sem código extra: cada item passa pelo ValidateInteger
     [MultipleOf(5)]
+    [MaxItems(10)]
     property lotes: TArray<Integer> read Flotes write Flotes;
   end;
 ```
@@ -247,21 +350,102 @@ quantidade -> value must be a multiple of 5
 lotes      -> [1] value must be a multiple of 5
 ```
 
+### Testando o seu validador
+
+Atributos são classes comuns: dá para testar o validador direto, sem montar uma classe com propriedade:
+
+```pascal
+procedure TTestes.ValidadorStartsWith;
+var
+  lValidador: StartsWith;
+begin
+  lValidador := StartsWith.Create('PED-');
+  try
+    Assert.AreEqual('', lValidador.ValidateString('PED-1'));
+    Assert.AreEqual('value must start with "PED-"', lValidador.ValidateString('X'));
+  finally
+    lValidador.Free;
+  end;
+end;
+```
+
+Para testar integrado (nome do campo, arrays, aninhamento), use `ValidateProperties(objeto)`.
+
 ### Boas práticas
 
 - **Não lance exceção para dado inválido.** Exceção é para uso incorreto do atributo; dado inválido vira
-  `TValidateResult`.
+  mensagem de erro.
 - **Aceite vazio em validadores de formato** (como `Regex` e `Email` fazem) e deixe a obrigatoriedade para o
   `[NotEmpty]`. Assim o campo opcional continua opcional e o desenvolvedor combina as regras como quiser.
-- **Mensagens curtas e estáveis.** Quem consome a API pode depender do texto.
-- **Use `AFieldName` exatamente como recebido** na chave do resultado: ele já é o nome do campo no JSON.
+- **Mensagens curtas, estáveis e em minúscula**, como as dos atributos prontos. Quem consome a API pode depender
+  do texto.
+- **Mantenha o validador sem estado** depois do construtor: a mesma instância do atributo é compartilhada por
+  todas as validações daquela propriedade (inclusive de várias threads).
 - **Cuidado com nomes que colidem com a RTL** (`Length`, `Min`, `Max`, `Trim`...). Uma classe com esse nome esconde a
-  função original em toda unit que importar a sua. Prefira nomes mais específicos.
-- **Precisa de uma regra para o array inteiro** (e não item a item)? Sobrescreva também os overloads
-  `Check(AFieldName; TArray<...>)`. O `NotEmpty` faz isso para exigir pelo menos um item; veja
-  `src/Lims.Validate.Attributes.pas`.
+  função original em toda unit que importar a sua. O Delphi aceita o sufixo `Attribute` no nome da classe
+  (`MinAttribute` é usado como `[Min]`), o que resolve a colisão sem mudar o uso.
+- **Valide só o valor recebido.** Regras que olham outros campos vão em [`IValidatable`](#regras-entre-campos-ivalidatable).
 
-Os exemplos acima são compilados e testados em `tests/Tests.pas` (`StartsWith` e `MultipleOf`).
+Os exemplos acima são compilados e testados em `tests/Tests.pas` (`StartsWith`, `MultipleOf`, `FutureDate`,
+`MustBeTrue`, `NotNil`, `MaxItems`...).
+
+## Regras entre campos (IValidatable)
+
+Atributos enxergam **uma** propriedade por vez. Para regras que envolvem vários campos ("senha = confirmação",
+"fim depois do início"), a classe implementa `IValidatable`:
+
+```pascal
+uses
+  System.Generics.Defaults,   // TSingletonImplementation
+  Lims.Validate.Attributes;
+
+type
+  TCadastro = class(TSingletonImplementation, IValidatable)
+  private
+    Fsenha: string;
+    Fconfirmacao: string;
+    Finicio: Integer;
+    Ffim: Integer;
+  public
+    [NotEmpty]
+    property senha: string read Fsenha write Fsenha;
+    property confirmacao: string read Fconfirmacao write Fconfirmacao;
+    property inicio: Integer read Finicio write Finicio;
+    [Min(0)]
+    property fim: Integer read Ffim write Ffim;
+
+    procedure Validate(const AErrors: IValidationErrors);
+  end;
+
+procedure TCadastro.Validate(const AErrors: IValidationErrors);
+begin
+  if Fsenha <> Fconfirmacao then
+    AErrors.Add('confirmacao', 'must match senha');
+
+  if Ffim < Finicio then
+    AErrors.Add('fim', 'must be after inicio');
+end;
+```
+
+Com `{"senha": "", "confirmacao": "x", "inicio": 1, "fim": -5}` o resultado é:
+
+```
+senha       -> value cannot be empty
+confirmacao -> must match senha
+fim         -> value must be at least 0; must be after inicio   (duas mensagens na lista de "fim")
+```
+
+Como funciona:
+
+- `Validate` é chamado **depois** dos atributos do objeto, e **sempre**, mesmo que algum atributo tenha falhado,
+  para o chamador receber todos os erros de uma vez. Proteja-se dentro do `Validate` se precisar de valores válidos.
+- `AErrors.Add(campo, mensagem)` usa o campo que você passar como chave (use o nome do campo **no JSON**).
+  Vários erros podem ir para o mesmo campo, também junto com erros de atributos. Mensagem vazia é ignorada.
+- Funciona em objetos aninhados, em itens de listas e arrays de objetos, e via `Parser<T>`: a chave ganha o mesmo
+  prefixo (`cliente.confirmacao`, `itens[2].fim`).
+- **Não use `TInterfacedObject`** (nem outra classe com contagem de referência) como base, a menos que o objeto
+  já seja mantido por uma variável de interface: a validação libera a interface ao terminar e o objeto seria
+  destruído. `TSingletonImplementation` (`System.Generics.Defaults`) não faz contagem de referência.
 
 ## Rodando os testes
 

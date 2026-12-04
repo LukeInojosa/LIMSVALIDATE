@@ -10,43 +10,88 @@ type
   TValidateResult  = TPair<string, string>;
 
   /// <summary>
-  ///   Base class of every validation attribute. To create your own validator,
-  ///   inherit from it and override only the Check overloads for the types you
-  ///   want to validate (String, Integer, Int64, Extended). Arrays and lists
-  ///   are validated item by item by the base class.
-  ///   Return Default(TValidateResult) when the value is valid.
+  ///   Collects the errors of an object-level rule (see IValidatable).
+  /// </summary>
+  IValidationErrors = interface
+    ['{61DF4361-B15D-499D-920A-37910A6630F2}']
+    /// <summary>
+    ///   Registers an error. AField is the key used in the result (use the JSON
+    ///   name of the property); it is prefixed when the object is nested.
+    ///   Empty messages are ignored. Several errors can share the same field.
+    /// </summary>
+    procedure Add(const AField, AMessage: String);
+  end;
+
+  /// <summary>
+  ///   Optional interface for classes that have rules involving more than one
+  ///   field ("password = confirmation", "end after start"...). It is called after
+  ///   the attributes of the object were checked, even when some of them failed.
+  ///   Implement it on a class that does not use reference counting (for example
+  ///   deriving from TSingletonImplementation, in System.Generics.Defaults),
+  ///   otherwise the object may be destroyed when the validation releases the
+  ///   interface.
+  /// </summary>
+  IValidatable = interface
+    ['{C057271B-8D87-4FC8-B016-A55682523C04}']
+    procedure Validate(const AErrors: IValidationErrors);
+  end;
+
+  /// <summary>
+  ///   Base class of every validation attribute.
+  ///
+  ///   TO CREATE YOUR OWN VALIDATOR: inherit from it and override only the
+  ///   methods of the types you want to validate. Each one receives the value
+  ///   and returns the error message, or '' when the value is valid:
+  ///
+  ///     ValidateString    - string
+  ///     ValidateInteger   - Integer, Int64, Byte, Word... (always as Int64)
+  ///     ValidateFloat     - Double, Single, Extended, Currency
+  ///     ValidateBoolean   - Boolean
+  ///     ValidateDateTime  - TDateTime, TDate, TTime
+  ///     ValidateValue     - anything else (enum, set, object, record...)
+  ///     ValidateCount     - number of items of an array or list
+  ///
+  ///   Types you do not override are always valid. Arrays and lists are
+  ///   validated item by item: each item goes through the method of its type.
+  ///   The field name is attached by the framework.
+  ///
+  ///   Validators are shared instances: keep them stateless after the constructor.
+  ///   They can be tested directly: MyValidator.Create(...).ValidateString('x').
   /// </summary>
   TCustomAttributeValidation = class(TCustomAttribute)
-  strict protected
-    /// <summary>
-    ///   Adds the error of one array item (if any) to the array's result,
-    ///   as "[index] message", joining several errors with "; "
-    /// </summary>
-    procedure Accumulate(var AResult: TValidateResult; const AFieldName: String;
-      AIndex: Integer; const AItem: TValidateResult);
+  strict private
+    /// <summary>Sends one value to the method of its type</summary>
+    function ValidateByType(const AValue: TValue): String;
+    /// <summary>Validates the count and every item of an array or list</summary>
+    function ValidateItems(const AFieldName: String; const AItems: TValue): TValidateResult;
   public
-    function Check(AObject: TObject; AValue: TRttiProperty) : TValidateResult; overload;
-    function Check(AFieldName:String; AArrayValue: TValue; ATypeInfo: TRttiType): TValidateResult; overload;
+    /// <summary>Used by the framework: validates a property of AObject.</summary>
+    function Check(AObject: TObject; AValue: TRttiProperty): TValidateResult;
 
-    function Check(AFieldName:String; AValue: String)       : TValidateResult; overload; virtual;
-    function Check(AFieldName:String; AValue: Integer)      : TValidateResult; overload; virtual;
-    function Check(AFieldName:String; AValue: Int64)        : TValidateResult; overload; virtual;
-    function Check(AFieldName:String; AValue: Extended)     : TValidateResult; overload; virtual;
-
-    function Check(AFieldName:String; AValue: TArray<String>)     : TValidateResult; overload; virtual;
-    function Check(AFieldName:String; AValue: TArray<Integer>)     : TValidateResult; overload; virtual;
-    function Check(AFieldName:String; AValue: TArray<Int64>)     : TValidateResult; overload; virtual;
-    function Check(AFieldName:String; AValue: TArray<Extended>)     : TValidateResult; overload; virtual;
+    function ValidateString(const AValue: String): String; virtual;
+    function ValidateInteger(const AValue: Int64): String; virtual;
+    function ValidateFloat(const AValue: Extended): String; virtual;
+    function ValidateBoolean(const AValue: Boolean): String; virtual;
+    function ValidateDateTime(const AValue: TDateTime): String; virtual;
+    /// <summary>
+    ///   Called for every type that has no method of its own: enums, sets,
+    ///   objects (nil included), records... By default enums, sets and objects are
+    ///   accepted and any other type raises (the attribute cannot be used on it).
+    ///   Boolean and TDateTime also end up here unless you override their methods.
+    /// </summary>
+    function ValidateValue(const AValue: TValue): String; virtual;
+    /// <summary>
+    ///   Rule for the whole array/list (called with the number of items), before
+    ///   its items are checked. Use it for "at least / at most N items".
+    /// </summary>
+    function ValidateCount(const ACount: Integer): String; virtual;
   end;
 
   /// <summary>String must not be blank; array/list must have items.</summary>
   NotEmpty = class(TCustomAttributeValidation)
-    function Check(AFieldName:String; AValue:String): TValidateResult; overload; override;
-    // on arrays: the array itself must have items (and each item is checked too)
-    function Check(AFieldName:String; AValue: TArray<String>)   : TValidateResult; overload; override;
-    function Check(AFieldName:String; AValue: TArray<Integer>)  : TValidateResult; overload; override;
-    function Check(AFieldName:String; AValue: TArray<Int64>)    : TValidateResult; overload; override;
-    function Check(AFieldName:String; AValue: TArray<Extended>) : TValidateResult; overload; override;
+  public
+    function ValidateString(const AValue: String): String; override;
+    function ValidateCount(const ACount: Integer): String; override;
   end;
 
   /// <summary>
@@ -60,36 +105,39 @@ type
     MinExtended: Extended;
     MaxExtended: Extended;
   public
-    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Extended): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateInteger(const AValue: Int64): String; override;
+    function ValidateFloat(const AValue: Extended): String; override;
+    function ValidateString(const AValue: String): String; override;
     constructor Create(AMin: Extended; AMax: Extended); overload;
     constructor Create(AMin: Int64; AMax: Int64); overload;
   end;
 
-  /// <summary>Number must be greater than or equal to the limit.</summary>
-  Min = class(TCustomAttributeValidation)
+  /// <summary>
+  ///   Number must be greater than or equal to the limit.
+  ///   (The class is MinAttribute, so [Min(x)] does not collide with System.Math.Min.)
+  /// </summary>
+  MinAttribute = class(TCustomAttributeValidation)
   private
     FLimitInt64: Int64;
     FLimitExtended: Extended;
   public
-    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Extended): TValidateResult; overload; override;
+    function ValidateInteger(const AValue: Int64): String; override;
+    function ValidateFloat(const AValue: Extended): String; override;
     constructor Create(ALimit: Extended); overload;
     constructor Create(ALimit: Int64); overload;
   end;
 
-  /// <summary>Number must be less than or equal to the limit.</summary>
-  Max = class(TCustomAttributeValidation)
+  /// <summary>
+  ///   Number must be less than or equal to the limit.
+  ///   (The class is MaxAttribute, so [Max(x)] does not collide with System.Math.Max.)
+  /// </summary>
+  MaxAttribute = class(TCustomAttributeValidation)
   private
     FLimitInt64: Int64;
     FLimitExtended: Extended;
   public
-    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Extended): TValidateResult; overload; override;
+    function ValidateInteger(const AValue: Int64): String; override;
+    function ValidateFloat(const AValue: Extended): String; override;
     constructor Create(ALimit: Extended); overload;
     constructor Create(ALimit: Int64); overload;
   end;
@@ -103,7 +151,7 @@ type
     FMin: Integer;
     FMax: Integer;
   public
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
     constructor Create(AMin: Integer; AMax: Integer);
   end;
 
@@ -112,7 +160,7 @@ type
   private
     FMax: Integer;
   public
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
     constructor Create(AMax: Integer);
   end;
 
@@ -126,7 +174,7 @@ type
     FPattern: String;
     FMessage: String;
   public
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
     constructor Create(APattern: String; AMessage: String = '');
   end;
 
@@ -136,7 +184,7 @@ type
   /// </summary>
   Email = class(TCustomAttributeValidation)
   public
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
   end;
 
   /// <summary>
@@ -149,19 +197,32 @@ type
     FCaseSensitive: Boolean;
     function Contains(const AValue: String): Boolean;
   public
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
+    function ValidateInteger(const AValue: Int64): String; override;
     constructor Create(APossibleValues: String; ASeparator: String = ',';
       ACaseSensitive: Boolean = False);
   end;
 
 
 implementation uses
-  GBJSON.RTTI, System.SysUtils, System.RegularExpressions;
+  GBJSON.RTTI, System.SysUtils, System.TypInfo, System.RegularExpressions;
 
 const
   EMAIL_PATTERN = '^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$';
+
+function ToResult(const AFieldName, AMessage: String): TValidateResult;
+begin
+  if AMessage.Trim.IsEmpty then
+    Result := Default(TValidateResult)
+  else
+    Result := TValidateResult.Create(AFieldName, AMessage);
+end;
+
+function IsDateTimeType(AInfo: PTypeInfo): Boolean;
+begin
+  Result := (AInfo = TypeInfo(TDateTime)) or (AInfo = TypeInfo(TDate)) or
+    (AInfo = TypeInfo(TTime));
+end;
 
 { TCustomAttributeValidation }
 
@@ -178,240 +239,161 @@ begin
   // the error key is the name the property has in the JSON (JSONProp, naming case...)
   lName := AValue.JSONName;
 
-  if AValue.IsArray then
+  if AValue.IsList then
   begin
-    // dynamic and static arrays are validated; sets are ignored
-    if AValue.PropertyType is TRttiDynamicArrayType then
-      Result := Self.Check(lName, AValue.GetValue(AObject),
-        TRttiDynamicArrayType(AValue.PropertyType).ElementType)
-    else if AValue.PropertyType is TRttiArrayType then
-      Result := Self.Check(lName, AValue.GetValue(AObject),
-        TRttiArrayType(AValue.PropertyType).ElementType);
-  end
-  else if AValue.IsList then
-  begin
-    // TList<T> / TObjectList<T>: validated like an array (GBJSON's own ToArray approach).
-    // A nil list is not validated.
+    // TList<T> / TObjectList<T>: validated like an array. A nil list is not validated.
     lList := AValue.GetValue(AObject).AsObject;
     if Assigned(lList) then
-      Result := Self.Check(lName, lList.InvokeMethod('ToArray', []),
-        AValue.GetListType(AObject));
+      Result := Self.ValidateItems(lName, lList.InvokeMethod('ToArray', []));
   end
-  else if AValue.IsString then
-    Result := Self.Check(lName, AValue.GetValue(AObject).AsString)
-  else if AValue.IsInteger then
-    Result := Self.Check(lName, AValue.GetValue(AObject).AsInteger)
-  else if AValue.IsInt64 then
-    Result := Self.Check(lName, AValue.GetValue(AObject).AsInt64)
-  else if AValue.IsFloat then
-    Result := Self.Check(lName, AValue.GetValue(AObject).AsExtended)
-  else if AValue.IsEnum or AValue.IsBoolean or AValue.IsDateTime then
-    Exit // enums, booleans and dates are not validated
+  else if (AValue.PropertyType is TRttiDynamicArrayType) or
+          (AValue.PropertyType is TRttiArrayType) then
+    Result := Self.ValidateItems(lName, AValue.GetValue(AObject))
   else
-    raise Exception.CreateFmt(
-      'Validation attributes are not supported on property "%s" (type %s)',
-      [AValue.Name, AValue.PropertyType.ToString]);
+    Result := ToResult(lName, Self.ValidateByType(AValue.GetValue(AObject)));
 end;
 
-function TCustomAttributeValidation.Check(AFieldName:String; AValue: String): TValidateResult;
+function TCustomAttributeValidation.ValidateByType(const AValue: TValue): String;
 begin
-  Result := Default(TValidateResult);
-end;
+  case AValue.Kind of
+    tkChar, tkWChar, tkString, tkLString, tkWString, tkUString:
+      Result := Self.ValidateString(AValue.AsString);
 
-function TCustomAttributeValidation.Check(AFieldName:String; AValue: Integer): TValidateResult;
-begin
-  Result := Default(TValidateResult);
-end;
+    tkInteger:
+      Result := Self.ValidateInteger(AValue.AsInteger);
 
-function TCustomAttributeValidation.Check(AFieldName:String; AValue: Int64): TValidateResult;
-begin
-  Result := Default(TValidateResult);
-end;
+    tkInt64:
+      Result := Self.ValidateInteger(AValue.AsInt64);
 
-function TCustomAttributeValidation.Check(AFieldName:String; AValue: Extended): TValidateResult;
-begin
-  Result := Default(TValidateResult);
-end;
+    tkFloat:
+      if IsDateTimeType(AValue.TypeInfo) then
+        Result := Self.ValidateDateTime(AValue.AsExtended)
+      else
+        Result := Self.ValidateFloat(AValue.AsExtended);
 
-function TCustomAttributeValidation.Check(AFieldName: String;
-  AArrayValue: TValue; ATypeInfo: TRttiType): TValidateResult;
-var
-  I              : Integer;
-  lArrayString   : TArray<String>;
-  lArrayInt64    : TArray<Int64>;
-  lArrayExtended : TArray<Extended>;
-  lArrayInteger  : TArray<Integer>;
-  lLength        : Integer;
-begin
-  Result := Default(TValidateResult);
-
-  // unknown element type: nothing to validate
-  if not Assigned(ATypeInfo) then Exit;
-
-  // a nil dynamic array comes as an empty TValue: validate it as a zero-length array
-  if AArrayValue.IsEmpty then
-    lLength := 0
+    tkEnumeration:
+      if AValue.TypeInfo = TypeInfo(Boolean) then
+        Result := Self.ValidateBoolean(AValue.AsBoolean)
+      else
+        Result := Self.ValidateValue(AValue);
   else
-    lLength := AArrayValue.GetArrayLength;
-
-  if ATypeInfo.TypeKind.IsString then
-  begin
-    SetLength(lArrayString,lLength);
-    for I := 0 to (lLength-1) do
-      lArrayString[I] := AArrayValue.GetArrayElement(I).AsString;
-
-    Result := Self.Check(AFieldName, lArrayString);
-  end
-  else if ATypeInfo.TypeKind.IsInteger then
-  begin
-    SetLength(lArrayInteger,lLength);
-    for I := 0 to (lLength-1) do
-      lArrayInteger[I] := AArrayValue.GetArrayElement(I).AsInteger;
-
-    Result := Self.Check(AFieldName, lArrayInteger);
-  end
-  else if ATypeInfo.TypeKind.IsInt64 then
-  begin
-    SetLength(lArrayInt64,lLength);
-    for I := 0 to (lLength-1) do
-      lArrayInt64[I] := AArrayValue.GetArrayElement(I).AsInt64;
-
-    Result := Self.Check(AFieldName, lArrayInt64);
-  end
-  else if ATypeInfo.TypeKind.IsFloat then
-  begin
-    SetLength(lArrayExtended,lLength);
-    for I := 0 to (lLength-1) do
-      lArrayExtended[I] := AArrayValue.GetArrayElement(I).AsExtended;
-
-    Result := Self.Check(AFieldName, lArrayExtended);
+    Result := Self.ValidateValue(AValue);
   end;
-  // other element types (enums included) are not validated
 end;
 
-function TCustomAttributeValidation.Check(AFieldName: String;
-  AValue: TArray<String>): TValidateResult;
+function TCustomAttributeValidation.ValidateItems(const AFieldName: String;
+  const AItems: TValue): TValidateResult;
 var
-  I: Integer;
+  I      : Integer;
+  lCount : Integer;
+  lError : String;
+  lItem  : String;
 begin
-  Result := Default(TValidateResult);
-  for I := 0 to High(AValue) do
-    Self.Accumulate(Result, AFieldName, I, Self.Check(AFieldName, AValue[I]));
-end;
-
-function TCustomAttributeValidation.Check(AFieldName: String;
-  AValue: TArray<Integer>): TValidateResult;
-var
-  I: Integer;
-begin
-  Result := Default(TValidateResult);
-  for I := 0 to High(AValue) do
-    Self.Accumulate(Result, AFieldName, I, Self.Check(AFieldName, AValue[I]));
-end;
-
-function TCustomAttributeValidation.Check(AFieldName: String;
-  AValue: TArray<Int64>): TValidateResult;
-var
-  I: Integer;
-begin
-  Result := Default(TValidateResult);
-  for I := 0 to High(AValue) do
-    Self.Accumulate(Result, AFieldName, I, Self.Check(AFieldName, AValue[I]));
-end;
-
-function TCustomAttributeValidation.Check(AFieldName: String;
-  AValue: TArray<Extended>): TValidateResult;
-var
-  I: Integer;
-begin
-  Result := Default(TValidateResult);
-  for I := 0 to High(AValue) do
-    Self.Accumulate(Result, AFieldName, I, Self.Check(AFieldName, AValue[I]));
-end;
-
-procedure TCustomAttributeValidation.Accumulate(var AResult: TValidateResult;
-  const AFieldName: String; AIndex: Integer; const AItem: TValidateResult);
-var
-  lMessage: String;
-begin
-  if AItem.Key.Trim.IsEmpty or AItem.Value.Trim.IsEmpty then Exit;
-
-  lMessage := Format('[%d] %s', [AIndex, AItem.Value]);
-
-  if AResult.Value.IsEmpty then
-    AResult := TValidateResult.Create(AFieldName, lMessage)
+  // a nil dynamic array comes as an empty TValue: it is an array with no items
+  if AItems.IsEmpty then
+    lCount := 0
   else
-    AResult := TValidateResult.Create(AFieldName, AResult.Value + '; ' + lMessage);
+    lCount := AItems.GetArrayLength;
+
+  // the rule for the whole array first, then one "[index] message" per invalid item
+  lError := Self.ValidateCount(lCount);
+
+  for I := 0 to Pred(lCount) do
+  begin
+    lItem := Self.ValidateByType(AItems.GetArrayElement(I));
+
+    if lItem.Trim.IsEmpty then Continue;
+
+    if not lError.IsEmpty then
+      lError := lError + '; ';
+
+    lError := lError + Format('[%d] %s', [I, lItem]);
+  end;
+
+  Result := ToResult(AFieldName, lError);
+end;
+
+function TCustomAttributeValidation.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+end;
+
+function TCustomAttributeValidation.ValidateInteger(const AValue: Int64): String;
+begin
+  Result := '';
+end;
+
+function TCustomAttributeValidation.ValidateFloat(const AValue: Extended): String;
+begin
+  Result := '';
+end;
+
+function TCustomAttributeValidation.ValidateBoolean(const AValue: Boolean): String;
+begin
+  Result := Self.ValidateValue(TValue.From<Boolean>(AValue));
+end;
+
+function TCustomAttributeValidation.ValidateDateTime(const AValue: TDateTime): String;
+begin
+  Result := Self.ValidateValue(TValue.From<TDateTime>(AValue));
+end;
+
+function TCustomAttributeValidation.ValidateValue(const AValue: TValue): String;
+begin
+  Result := '';
+
+  // nothing to say about enums (Boolean included), TDateTime, sets and objects
+  // unless a validator overrides this method
+  if AValue.Kind in [tkUnknown, tkEnumeration, tkSet, tkClass, tkFloat] then Exit;
+
+  raise Exception.CreateFmt(
+    'Validation attribute %s is not supported on values of type %s',
+    [Self.ClassName, string(AValue.TypeInfo.Name)]);
+end;
+
+function TCustomAttributeValidation.ValidateCount(const ACount: Integer): String;
+begin
+  Result := '';
 end;
 
 { NotEmpty }
 
-function NotEmpty.Check(AFieldName:String; AValue: String): TValidateResult;
+function NotEmpty.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
   if AValue.Trim.IsEmpty then
-    Result := TValidateResult.Create(AFieldName,'value cannot be empty');
+    Result := 'value cannot be empty';
 end;
 
-function NotEmpty.Check(AFieldName: String; AValue: TArray<String>): TValidateResult;
+function NotEmpty.ValidateCount(const ACount: Integer): String;
 begin
-  if Length(AValue) = 0 then
-    Result := TValidateResult.Create(AFieldName, 'array cannot be empty')
-  else
-    Result := inherited Check(AFieldName, AValue);
-end;
-
-function NotEmpty.Check(AFieldName: String; AValue: TArray<Integer>): TValidateResult;
-begin
-  if Length(AValue) = 0 then
-    Result := TValidateResult.Create(AFieldName, 'array cannot be empty')
-  else
-    Result := inherited Check(AFieldName, AValue);
-end;
-
-function NotEmpty.Check(AFieldName: String; AValue: TArray<Int64>): TValidateResult;
-begin
-  if Length(AValue) = 0 then
-    Result := TValidateResult.Create(AFieldName, 'array cannot be empty')
-  else
-    Result := inherited Check(AFieldName, AValue);
-end;
-
-function NotEmpty.Check(AFieldName: String; AValue: TArray<Extended>): TValidateResult;
-begin
-  if Length(AValue) = 0 then
-    Result := TValidateResult.Create(AFieldName, 'array cannot be empty')
-  else
-    Result := inherited Check(AFieldName, AValue);
+  Result := '';
+  if ACount = 0 then
+    Result := 'array cannot be empty';
 end;
 
 { Between }
 
-function Between.Check(AFieldName: String; AValue: Int64): TValidateResult;
+function Between.ValidateInteger(const AValue: Int64): String;
 begin
-  Result := Default(TValidateResult);
-
-  if((AValue < Self.MinInt64) or (AValue > Self.MaxInt64))then
-    Result := TValidateResult.Create( AFieldName,
-      Format('value must be between %d e %d', [Self.MinInt64, Self.MaxInt64]));
+  Result := '';
+  if (AValue < Self.MinInt64) or (AValue > Self.MaxInt64) then
+    Result := Format('value must be between %d and %d', [Self.MinInt64, Self.MaxInt64]);
 end;
 
-function Between.Check(AFieldName, AValue: String): TValidateResult;
+function Between.ValidateString(const AValue: String): String;
 begin
-  inherited;
-  if((AValue.Length < Self.MinInt64) or (AValue.Length > Self.MaxInt64))then
-    Result := TValidateResult.Create(
-      AFieldName,
-      Format('value must be between %d e %d', [Self.MinInt64, Self.MaxInt64]));
+  Result := '';
+  // on strings the LENGTH is validated
+  if (AValue.Length < Self.MinInt64) or (AValue.Length > Self.MaxInt64) then
+    Result := Format('value must be between %d and %d', [Self.MinInt64, Self.MaxInt64]);
 end;
 
-
-function Between.Check(AFieldName: String; AValue: Integer): TValidateResult;
+function Between.ValidateFloat(const AValue: Extended): String;
 begin
-  inherited;
-  if((AValue < Self.MinInt64) or (AValue > Self.MaxInt64))then
-    Result := TValidateResult.Create( AFieldName,
-      Format('value must be between %d e %d', [Self.MinInt64, Self.MaxInt64]));
+  Result := '';
+  if (AValue < Self.MinExtended) or (AValue > Self.MaxExtended) then
+    Result := Format('value must be between %g and %g', [Self.MinExtended, Self.MaxExtended]);
 end;
 
 constructor Between.Create(AMin, AMax: Extended);
@@ -442,19 +424,9 @@ begin
   Self.MaxExtended := AMax;
 end;
 
+{ MinAttribute }
 
-function Between.Check(AFieldName: String; AValue: Extended): TValidateResult;
-begin
-  inherited;
-  if((AValue < Self.MinExtended) or (AValue > Self.MaxExtended))then
-    Result := TValidateResult.Create(
-      AFieldName,
-      Format('value must be between %g e %g', [Self.MinExtended, Self.MaxExtended]));
-end;
-
-{ Min }
-
-constructor Min.Create(ALimit: Extended);
+constructor MinAttribute.Create(ALimit: Extended);
 begin
   FLimitExtended := ALimit;
 
@@ -464,36 +436,29 @@ begin
     Inc(FLimitInt64);
 end;
 
-constructor Min.Create(ALimit: Int64);
+constructor MinAttribute.Create(ALimit: Int64);
 begin
   FLimitInt64    := ALimit;
   FLimitExtended := ALimit;
 end;
 
-function Min.Check(AFieldName: String; AValue: Integer): TValidateResult;
+function MinAttribute.ValidateInteger(const AValue: Int64): String;
 begin
-  Result := Self.Check(AFieldName, Int64(AValue));
-end;
-
-function Min.Check(AFieldName: String; AValue: Int64): TValidateResult;
-begin
-  Result := Default(TValidateResult);
+  Result := '';
   if AValue < FLimitInt64 then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must be at least %d', [FLimitInt64]));
+    Result := Format('value must be at least %d', [FLimitInt64]);
 end;
 
-function Min.Check(AFieldName: String; AValue: Extended): TValidateResult;
+function MinAttribute.ValidateFloat(const AValue: Extended): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
   if AValue < FLimitExtended then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must be at least %g', [FLimitExtended]));
+    Result := Format('value must be at least %g', [FLimitExtended]);
 end;
 
-{ Max }
+{ MaxAttribute }
 
-constructor Max.Create(ALimit: Extended);
+constructor MaxAttribute.Create(ALimit: Extended);
 begin
   FLimitExtended := ALimit;
 
@@ -503,31 +468,24 @@ begin
     Dec(FLimitInt64);
 end;
 
-constructor Max.Create(ALimit: Int64);
+constructor MaxAttribute.Create(ALimit: Int64);
 begin
   FLimitInt64    := ALimit;
   FLimitExtended := ALimit;
 end;
 
-function Max.Check(AFieldName: String; AValue: Integer): TValidateResult;
+function MaxAttribute.ValidateInteger(const AValue: Int64): String;
 begin
-  Result := Self.Check(AFieldName, Int64(AValue));
-end;
-
-function Max.Check(AFieldName: String; AValue: Int64): TValidateResult;
-begin
-  Result := Default(TValidateResult);
+  Result := '';
   if AValue > FLimitInt64 then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must be at most %d', [FLimitInt64]));
+    Result := Format('value must be at most %d', [FLimitInt64]);
 end;
 
-function Max.Check(AFieldName: String; AValue: Extended): TValidateResult;
+function MaxAttribute.ValidateFloat(const AValue: Extended): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
   if AValue > FLimitExtended then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must be at most %g', [FLimitExtended]));
+    Result := Format('value must be at most %g', [FLimitExtended]);
 end;
 
 { StringLength }
@@ -538,12 +496,11 @@ begin
   FMax := AMax;
 end;
 
-function StringLength.Check(AFieldName, AValue: String): TValidateResult;
+function StringLength.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
   if (AValue.Length < FMin) or (AValue.Length > FMax) then
-    Result := TValidateResult.Create(AFieldName,
-      Format('length must be between %d and %d', [FMin, FMax]));
+    Result := Format('length must be between %d and %d', [FMin, FMax]);
 end;
 
 { MaxLength }
@@ -553,12 +510,11 @@ begin
   FMax := AMax;
 end;
 
-function MaxLength.Check(AFieldName, AValue: String): TValidateResult;
+function MaxLength.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
   if AValue.Length > FMax then
-    Result := TValidateResult.Create(AFieldName,
-      Format('length must be at most %d', [FMax]));
+    Result := Format('length must be at most %d', [FMax]);
 end;
 
 { Regex }
@@ -569,31 +525,31 @@ begin
   FMessage := AMessage;
 end;
 
-function Regex.Check(AFieldName, AValue: String): TValidateResult;
+function Regex.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
 
   if AValue.IsEmpty then Exit;
 
   if not TRegEx.IsMatch(AValue, FPattern) then
   begin
     if FMessage.IsEmpty then
-      Result := TValidateResult.Create(AFieldName, 'value does not match the expected format')
+      Result := 'value does not match the expected format'
     else
-      Result := TValidateResult.Create(AFieldName, FMessage);
+      Result := FMessage;
   end;
 end;
 
 { Email }
 
-function Email.Check(AFieldName, AValue: String): TValidateResult;
+function Email.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
 
   if AValue.IsEmpty then Exit;
 
   if not TRegEx.IsMatch(AValue, EMAIL_PATTERN) then
-    Result := TValidateResult.Create(AFieldName, 'value must be a valid e-mail');
+    Result := 'value must be a valid e-mail';
 end;
 
 { MustBeIn }
@@ -624,25 +580,17 @@ begin
   Result := False;
 end;
 
-function MustBeIn.Check(AFieldName: String; AValue: String): TValidateResult;
+function MustBeIn.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult);
+  Result := '';
 
   if not Self.Contains(AValue) then
-    Result := TValidateResult.Create(
-      AFieldName,
-      Format('Value must be in [%s]', [string.Join(',', FPossibleValues)])
-    );
+    Result := Format('value must be in [%s]', [string.Join(',', FPossibleValues)]);
 end;
 
-function MustBeIn.Check(AFieldName: String; AValue: Integer): TValidateResult;
+function MustBeIn.ValidateInteger(const AValue: Int64): String;
 begin
-  Result := Self.Check(AFieldName, IntToStr(AValue));
-end;
-
-function MustBeIn.Check(AFieldName: String; AValue: Int64): TValidateResult;
-begin
-  Result := Self.Check(AFieldName, IntToStr(AValue));
+  Result := Self.ValidateString(IntToStr(AValue));
 end;
 
 end.

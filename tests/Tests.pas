@@ -4,6 +4,9 @@ interface
 uses
   DUnitX.TestFramework,
   System.Generics.Collections,
+  System.Generics.Defaults,
+  System.Rtti,
+  System.Math,
   GBJSON.Attributes,
   Lims.Validate.Parser,
   Lims.Validate.Attributes;
@@ -17,7 +20,7 @@ type
     FPrefix: String;
   public
     constructor Create(const APrefix: String);
-    function Check(AFieldName: String; AValue: String): TValidateResult; overload; override;
+    function ValidateString(const AValue: String): String; override;
   end;
 
   /// <summary>Integer must be a multiple of the given factor.</summary>
@@ -26,8 +29,41 @@ type
     FFactor: Int64;
   public
     constructor Create(AFactor: Int64);
-    function Check(AFieldName: String; AValue: Integer): TValidateResult; overload; override;
-    function Check(AFieldName: String; AValue: Int64): TValidateResult; overload; override;
+    // covers Integer and Int64
+    function ValidateInteger(const AValue: Int64): String; override;
+  end;
+
+  /// <summary>Object must not be nil (validator on a non simple type).</summary>
+  NotNil = class(TCustomAttributeValidation)
+  public
+    function ValidateValue(const AValue: TValue): String; override;
+  end;
+
+  /// <summary>Enum must not be its first option.</summary>
+  NotFirstOption = class(TCustomAttributeValidation)
+  public
+    function ValidateValue(const AValue: TValue): String; override;
+  end;
+
+  /// <summary>TDateTime must be in the future.</summary>
+  FutureDate = class(TCustomAttributeValidation)
+  public
+    function ValidateDateTime(const AValue: TDateTime): String; override;
+  end;
+
+  /// <summary>Boolean must be True.</summary>
+  MustBeTrue = class(TCustomAttributeValidation)
+  public
+    function ValidateBoolean(const AValue: Boolean): String; override;
+  end;
+
+  /// <summary>Array/list must have at most the given number of items.</summary>
+  MaxItems = class(TCustomAttributeValidation)
+  private
+    FMax: Integer;
+  public
+    constructor Create(AMax: Integer);
+    function ValidateCount(const ACount: Integer): String; override;
   end;
 
   TPedidoCustom = class
@@ -91,6 +127,65 @@ type
 
   TCor = (corAzul, corVerde);
 
+  TAgenda = class
+  private
+    Fcliente: TUsuario;
+    Fcor: TCor;
+    Fdata: TDateTime;
+    Faceite: Boolean;
+  public
+    destructor Destroy; override;
+    [NotNil]
+    property cliente: TUsuario read Fcliente write Fcliente;
+    [NotFirstOption]
+    property cor: TCor read Fcor write Fcor;
+    [FutureDate]
+    property data: TDateTime read Fdata write Fdata;
+    [MustBeTrue]
+    property aceite: Boolean read Faceite write Faceite;
+  end;
+
+
+  /// <summary>Cross-field rules through IValidatable.</summary>
+  TCadastroSenha = class(TSingletonImplementation, IValidatable)
+  private
+    Fsenha: string;
+    Fconfirmacao: string;
+    Finicio: Integer;
+    Ffim: Integer;
+  public
+    [NotEmpty]
+    property senha: string read Fsenha write Fsenha;
+    property confirmacao: string read Fconfirmacao write Fconfirmacao;
+    property inicio: Integer read Finicio write Finicio;
+    [Min(0)]
+    property fim: Integer read Ffim write Ffim;
+    procedure Validate(const AErrors: IValidationErrors);
+  end;
+
+  TLoteCadastros = class
+  private
+    Fprincipal: TCadastroSenha;
+    Foutros: TObjectList<TCadastroSenha>;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    property principal: TCadastroSenha read Fprincipal write Fprincipal;
+    property outros: TObjectList<TCadastroSenha> read Foutros write Foutros;
+  end;
+
+  TPonto = record
+    X, Y: Integer;
+  end;
+
+  TComRecord = class
+  private
+    Fponto: TPonto;
+  public
+    [Min(1)]
+    property ponto: TPonto read Fponto write Fponto;
+  end;
+
   TLista = class
   private
     Ftags: TArray<String>;
@@ -122,6 +217,22 @@ type
     property nome: string read Fnome write Fnome;
     [Between(1,10)]
     property qtd: Integer read Fqtd write Fqtd;
+  end;
+
+  TMochila = class
+  private
+    Fnomes: TArray<String>;
+    Fobjs: TObjectList<TItem>;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    [MaxItems(2)]
+    [StartsWith('x')]
+    property nomes: TArray<String> read Fnomes write Fnomes;
+    // object lists: the count rules apply, the items are validated recursively
+    [NotEmpty]
+    [MaxItems(2)]
+    property objs: TObjectList<TItem> read Fobjs write Fobjs;
   end;
 
   TCarrinho = class
@@ -298,6 +409,34 @@ type
     procedure CustomValidatorOnIntegerAndArray;
     [Test]
     procedure CustomValidatorWorksFromJson;
+    [Test]
+    procedure CustomValidatorOnObject;
+    [Test]
+    procedure CustomValidatorOnEnum;
+    [Test]
+    procedure CustomValidatorOnDate;
+    [Test]
+    procedure CustomValidatorOnBoolean;
+    [Test]
+    procedure CustomCountValidator;
+    [Test]
+    procedure NotEmptyAppliesToObjectLists;
+    [Test]
+    procedure ValidatorsCanBeTestedDirectly;
+    [Test]
+    procedure MinAndMaxDoNotCollideWithSystemMath;
+    [Test]
+    procedure UnsupportedTypeRaises;
+    [Test]
+    procedure CrossFieldRuleFails;
+    [Test]
+    procedure CrossFieldRulePasses;
+    [Test]
+    procedure CrossFieldAndAttributeErrorsMerge;
+    [Test]
+    procedure CrossFieldRuleOnNestedObjects;
+    [Test]
+    procedure CrossFieldRuleFromJson;
   end;
 
 implementation
@@ -321,13 +460,12 @@ begin
   FPrefix := APrefix;
 end;
 
-function StartsWith.Check(AFieldName: String; AValue: String): TValidateResult;
+function StartsWith.ValidateString(const AValue: String): String;
 begin
-  Result := Default(TValidateResult); // valid
+  Result := ''; // valid
 
   if not AValue.StartsWith(FPrefix) then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must start with "%s"', [FPrefix]));
+    Result := Format('value must start with "%s"', [FPrefix]);
 end;
 
 { MultipleOf }
@@ -337,18 +475,119 @@ begin
   FFactor := AFactor;
 end;
 
-function MultipleOf.Check(AFieldName: String; AValue: Integer): TValidateResult;
+function MultipleOf.ValidateInteger(const AValue: Int64): String;
 begin
-  Result := Self.Check(AFieldName, Int64(AValue));
-end;
-
-function MultipleOf.Check(AFieldName: String; AValue: Int64): TValidateResult;
-begin
-  Result := Default(TValidateResult); // valid
+  Result := ''; // valid
 
   if AValue mod FFactor <> 0 then
-    Result := TValidateResult.Create(AFieldName,
-      Format('value must be a multiple of %d', [FFactor]));
+    Result := Format('value must be a multiple of %d', [FFactor]);
+end;
+
+{ NotNil }
+
+function NotNil.ValidateValue(const AValue: TValue): String;
+begin
+  Result := '';
+  if AValue.IsEmpty then // a nil object comes as an empty TValue
+    Result := 'value is required';
+end;
+
+{ NotFirstOption }
+
+function NotFirstOption.ValidateValue(const AValue: TValue): String;
+begin
+  Result := '';
+  if (AValue.Kind = tkEnumeration) and (AValue.AsOrdinal = 0) then
+    Result := 'choose an option';
+end;
+
+{ FutureDate }
+
+function FutureDate.ValidateDateTime(const AValue: TDateTime): String;
+begin
+  Result := '';
+  if AValue <= Now then
+    Result := 'date must be in the future';
+end;
+
+{ MustBeTrue }
+
+function MustBeTrue.ValidateBoolean(const AValue: Boolean): String;
+begin
+  Result := '';
+  if not AValue then
+    Result := 'must be accepted';
+end;
+
+{ MaxItems }
+
+constructor MaxItems.Create(AMax: Integer);
+begin
+  FMax := AMax;
+end;
+
+function MaxItems.ValidateCount(const ACount: Integer): String;
+begin
+  Result := '';
+  if ACount > FMax then
+    Result := Format('at most %d items', [FMax]);
+end;
+
+{ TMochila }
+
+constructor TMochila.Create;
+begin
+  Fobjs := TObjectList<TItem>.Create(True);
+end;
+
+destructor TMochila.Destroy;
+begin
+  Fobjs.Free;
+  inherited;
+end;
+
+{ TCadastroSenha }
+
+procedure TCadastroSenha.Validate(const AErrors: IValidationErrors);
+begin
+  if Fsenha <> Fconfirmacao then
+    AErrors.Add('confirmacao', 'must match senha');
+
+  if Ffim < Finicio then
+    AErrors.Add('fim', 'must be after inicio');
+
+  AErrors.Add('ignorado', ''); // empty messages are ignored
+end;
+
+{ TLoteCadastros }
+
+constructor TLoteCadastros.Create;
+begin
+  Foutros := TObjectList<TCadastroSenha>.Create(True);
+end;
+
+destructor TLoteCadastros.Destroy;
+begin
+  Fprincipal.Free;
+  Foutros.Free;
+  inherited;
+end;
+
+function NewCadastroSenha(const ASenha, AConfirmacao: String; AInicio, AFim: Integer): TCadastroSenha;
+begin
+  Result := TCadastroSenha.Create;
+  Result.senha       := ASenha;
+  Result.confirmacao := AConfirmacao;
+  Result.inicio      := AInicio;
+  Result.fim         := AFim;
+end;
+
+{ TAgenda }
+
+destructor TAgenda.Destroy;
+begin
+  Fcliente.Free;
+  inherited;
 end;
 
 { TWrapper }
@@ -492,7 +731,7 @@ begin
     Assert.AreEqual('value cannot be empty',lResult['nome'][0]);
     Assert.Contains(lResult['nome'][1],'value must be between');
     Assert.Contains(lResult['idade'][0],'value must be between');
-    Assert.Contains(lResult['like_cats'][0], 'Value must be in');
+    Assert.Contains(lResult['like_cats'][0], 'value must be in');
     Assert.Contains(lResult['salario'][0], 'value must be between');
     Assert.AreEqual(10, lUsuario.data.idade);
   finally
@@ -682,7 +921,7 @@ begin
       Assert.Contains(lResult['pesos'][0], '[1] value must be between');
       Assert.IsFalse(lResult['pesos'][0].Contains('[0]'), 'pesos[0]=0.5 is valid');
 
-      Assert.Contains(lResult['opcoes'][0], '[1] Value must be in');
+      Assert.Contains(lResult['opcoes'][0], '[1] value must be in');
     finally
       lResult.Free;
     end;
@@ -794,7 +1033,7 @@ begin
     lResult := ValidateProperties(lCarrinho);
     try
       Assert.IsNotNull(lResult);
-      Assert.Contains(lResult['codigos'][0], '[1] Value must be in');
+      Assert.Contains(lResult['codigos'][0], '[1] value must be in');
       Assert.Contains(lResult['valores'][0], '[1] value must be between');
       Assert.IsFalse(lResult['valores'][0].Contains('[0]'), 'valores[0]=5 is valid');
     finally
@@ -992,7 +1231,7 @@ begin
     lC.nivel := 3;
     Assert.AreEqual('', ErrorOf(lC, 'nivel'));
     lC.nivel := 4;
-    Assert.AreEqual('Value must be in [1,2,3]', ErrorOf(lC, 'nivel'));
+    Assert.AreEqual('value must be in [1,2,3]', ErrorOf(lC, 'nivel'));
   finally
     lC.Free;
   end;
@@ -1007,7 +1246,7 @@ begin
     lC.flag := 'NAO';
     Assert.AreEqual('', ErrorOf(lC, 'flag'));
     lC.flag := 'nao';
-    Assert.Contains(ErrorOf(lC, 'flag'), 'Value must be in');
+    Assert.Contains(ErrorOf(lC, 'flag'), 'value must be in');
   finally
     lC.Free;
   end;
@@ -1148,6 +1387,246 @@ begin
   finally
     lResult.Free;
     lPedido.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorOnObject;
+var
+  lA: TAgenda;
+begin
+  lA := TAgenda.Create;
+  try
+    lA.cor  := corVerde;
+    lA.data := Now + 10;
+
+    Assert.AreEqual('value is required', ErrorOf(lA, 'cliente'));
+
+    lA.cliente := TUsuario.Create;
+    Assert.AreEqual('', ErrorOf(lA, 'cliente'));
+  finally
+    lA.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorOnEnum;
+var
+  lA: TAgenda;
+begin
+  lA := TAgenda.Create;
+  try
+    lA.data := Now + 10;
+
+    lA.cor := corAzul;
+    Assert.AreEqual('choose an option', ErrorOf(lA, 'cor'));
+
+    lA.cor := corVerde;
+    Assert.AreEqual('', ErrorOf(lA, 'cor'));
+  finally
+    lA.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorOnDate;
+var
+  lA: TAgenda;
+begin
+  lA := TAgenda.Create;
+  try
+    lA.data := Now - 1;
+    Assert.AreEqual('date must be in the future', ErrorOf(lA, 'data'));
+
+    lA.data := Now + 1;
+    Assert.AreEqual('', ErrorOf(lA, 'data'));
+  finally
+    lA.Free;
+  end;
+end;
+
+procedure TTests.CustomValidatorOnBoolean;
+var
+  lA: TAgenda;
+begin
+  lA := TAgenda.Create;
+  try
+    lA.aceite := False;
+    Assert.AreEqual('must be accepted', ErrorOf(lA, 'aceite'));
+
+    lA.aceite := True;
+    Assert.AreEqual('', ErrorOf(lA, 'aceite'));
+  finally
+    lA.Free;
+  end;
+end;
+
+procedure TTests.CustomCountValidator;
+var
+  lM: TMochila;
+begin
+  lM := TMochila.Create;
+  try
+    lM.objs.Add(NewItem('x', 1));
+
+    lM.nomes := ['xa', 'xb'];
+    Assert.AreEqual('', AllErrorKeys(lM));
+
+    // the count rule and the item rules are reported together
+    lM.nomes := ['xa', 'b', 'xc'];
+    Assert.AreEqual('at most 2 items; [1] value must start with "x"', ErrorOf(lM, 'nomes'));
+
+    lM.nomes := ['xa'];
+    lM.objs.Add(NewItem('x', 1));
+    lM.objs.Add(NewItem('x', 1));
+    Assert.AreEqual('at most 2 items', ErrorOf(lM, 'objs'));
+  finally
+    lM.Free;
+  end;
+end;
+
+procedure TTests.NotEmptyAppliesToObjectLists;
+var
+  lM: TMochila;
+begin
+  lM := TMochila.Create;
+  try
+    lM.nomes := ['xa'];
+    Assert.AreEqual('array cannot be empty', ErrorOf(lM, 'objs'));
+  finally
+    lM.Free;
+  end;
+end;
+
+procedure TTests.ValidatorsCanBeTestedDirectly;
+var
+  lStarts  : StartsWith;
+  lMultiple: MultipleOf;
+  lMaxItems: MaxItems;
+begin
+  lStarts := StartsWith.Create('PED-');
+  lMultiple := MultipleOf.Create(5);
+  lMaxItems := MaxItems.Create(2);
+  try
+    Assert.AreEqual('', lStarts.ValidateString('PED-1'));
+    Assert.AreEqual('value must start with "PED-"', lStarts.ValidateString('X'));
+
+    Assert.AreEqual('', lMultiple.ValidateInteger(10));
+    Assert.AreEqual('value must be a multiple of 5', lMultiple.ValidateInteger(7));
+
+    Assert.AreEqual('', lMaxItems.ValidateCount(2));
+    Assert.AreEqual('at most 2 items', lMaxItems.ValidateCount(3));
+
+    // types that were not overridden are always valid
+    Assert.AreEqual('', lStarts.ValidateInteger(1));
+    Assert.AreEqual('', lMultiple.ValidateString('x'));
+  finally
+    lStarts.Free;
+    lMultiple.Free;
+    lMaxItems.Free;
+  end;
+end;
+
+procedure TTests.MinAndMaxDoNotCollideWithSystemMath;
+var
+  lMin, lMax: Integer;
+begin
+  // System.Math is listed before Lims.Validate.Attributes in the interface uses:
+  // these calls would not compile if the attributes were named Min/Max
+  lMin := Min(1, 2);
+  lMax := Max(1, 2);
+  Assert.AreEqual(1, lMin);
+  Assert.AreEqual(2, lMax);
+end;
+
+procedure TTests.UnsupportedTypeRaises;
+var
+  lR: TComRecord;
+begin
+  lR := TComRecord.Create;
+  try
+    Assert.WillRaise(
+      procedure
+      begin
+        ValidateProperties(lR).Free;
+      end,
+      Exception);
+  finally
+    lR.Free;
+  end;
+end;
+
+procedure TTests.CrossFieldRuleFails;
+var
+  lC: TCadastroSenha;
+begin
+  lC := NewCadastroSenha('a', 'b', 1, 5);
+  try
+    Assert.AreEqual('must match senha', ErrorOf(lC, 'confirmacao'));
+    Assert.AreEqual('confirmacao', AllErrorKeys(lC), 'only the broken rule must appear');
+  finally
+    lC.Free;
+  end;
+end;
+
+procedure TTests.CrossFieldRulePasses;
+var
+  lC: TCadastroSenha;
+begin
+  lC := NewCadastroSenha('a', 'a', 1, 5);
+  try
+    Assert.AreEqual('', AllErrorKeys(lC));
+  finally
+    lC.Free;
+  end;
+end;
+
+procedure TTests.CrossFieldAndAttributeErrorsMerge;
+var
+  lC: TCadastroSenha;
+begin
+  // [NotEmpty] on senha fails AND the object-level rule runs anyway;
+  // [Min(0)] and the object-level rule both report on "fim"
+  lC := NewCadastroSenha('', 'x', 1, -5);
+  try
+    Assert.AreEqual('value cannot be empty', ErrorOf(lC, 'senha'));
+    Assert.AreEqual('must match senha', ErrorOf(lC, 'confirmacao'));
+    Assert.AreEqual('value must be at least 0; must be after inicio', ErrorOf(lC, 'fim'));
+  finally
+    lC.Free;
+  end;
+end;
+
+procedure TTests.CrossFieldRuleOnNestedObjects;
+var
+  lL: TLoteCadastros;
+begin
+  lL := TLoteCadastros.Create;
+  try
+    lL.principal := NewCadastroSenha('a', 'b', 1, 5);
+    lL.outros.Add(NewCadastroSenha('a', 'a', 1, 5));
+    lL.outros.Add(NewCadastroSenha('a', 'z', 9, 5));
+
+    Assert.AreEqual('must match senha', ErrorOf(lL, 'principal.confirmacao'));
+    Assert.AreEqual('', ErrorOf(lL, 'outros[0].confirmacao'));
+    Assert.AreEqual('must match senha', ErrorOf(lL, 'outros[1].confirmacao'));
+    Assert.AreEqual('must be after inicio', ErrorOf(lL, 'outros[1].fim'));
+  finally
+    lL.Free;
+  end;
+end;
+
+procedure TTests.CrossFieldRuleFromJson;
+var
+  lC     : Parser<TCadastroSenha>;
+  lResult: TValidateResults;
+begin
+  lC := '{"senha": "a", "confirmacao": "b", "inicio": 1, "fim": 2}';
+  lResult := lC.ValidateFields;
+  try
+    Assert.IsNotNull(lResult);
+    Assert.AreEqual(1, lResult.Count);
+    Assert.AreEqual('must match senha', lResult['confirmacao'][0]);
+  finally
+    lResult.Free;
+    lC.Free;
   end;
 end;
 

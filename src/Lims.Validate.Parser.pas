@@ -13,8 +13,9 @@ uses
 
 type
   /// <summary>
-  ///   Permite fazer um cast de String para TJSONObject
-  ///   de forma implicita e validar fields
+  ///   Converts a JSON String / TJSONObject (or wraps an existing object) into T
+  ///   with an implicit cast, and validates its fields with ValidateFields.
+  ///   Free releases the object held in data.
   /// </summary>
   Parser<T: class, constructor> = record
   strict private
@@ -35,6 +36,56 @@ implementation
 uses
   GBJSON.RTTI,
   GBJSON.Serializer;
+
+type
+  /// <summary>Collects the errors reported by IValidatable.Validate.</summary>
+  TValidationErrors = class(TInterfacedObject, IValidationErrors)
+  strict private
+    FItems: TList<TValidateResult>;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(const AField, AMessage: String);
+    property Items: TList<TValidateResult> read FItems;
+  end;
+
+constructor TValidationErrors.Create;
+begin
+  inherited Create;
+  FItems := TList<TValidateResult>.Create;
+end;
+
+destructor TValidationErrors.Destroy;
+begin
+  FItems.Free;
+  inherited;
+end;
+
+procedure TValidationErrors.Add(const AField, AMessage: String);
+begin
+  if AMessage.Trim.IsEmpty then Exit;
+  FItems.Add(TValidateResult.Create(AField, AMessage));
+end;
+
+/// <summary>
+///   Adds one message to the key of AResult. AResult and the key's list
+///   are created when needed.
+/// </summary>
+procedure AddError(var AResult: TValidateResults; const AKey, AMessage: String);
+var
+  lList: TList<String>;
+begin
+  if not Assigned(AResult) then
+    AResult := TValidateResults.Create([doOwnsValues]);
+
+  if not AResult.TryGetValue(AKey, lList) then
+  begin
+    lList := TList<String>.Create;
+    AResult.Add(AKey, lList);
+  end;
+
+  lList.Add(AMessage);
+end;
 
 /// <summary>
 ///   Moves the errors of ANested into AResult, prefixing every key.
@@ -64,7 +115,10 @@ var
   lProp           : TRttiProperty;
   lAttribute      : TCustomAttribute;
   lValidateResult : TValidateResult;
-  lItem           : TList<String>;
+  lValidatable    : IValidatable;
+  lErrors         : IValidationErrors;
+  lCollector      : TValidationErrors;
+  lObjectError    : TValidateResult;
   lObject         : TObject;
   lItems          : TValue;
   I               : Integer;
@@ -81,17 +135,12 @@ begin
     try
       for lProp in TGBRTTI.GetInstance.GetType(AObject.ClassType).GetProperties do
       begin
-        // nested objects: validate recursively and prefix the keys with the property name
-        if lProp.IsObject then
-        begin
-          if not lProp.IsReadable then continue;
-
+        // nested objects: validate recursively and prefix the keys with the property name.
+        // Attributes declared on the property itself (e.g. a custom "not nil") are evaluated below.
+        if lProp.IsObject and lProp.IsReadable then
           MergeResults(Result,
             ValidateObject(lProp.GetValue(AObject).AsObject, AVisited),
             lProp.JSONName);
-
-          continue;
-        end;
 
         // TList<T>, TObjectList<T> and arrays of objects: validate each item as "name[index].key".
         // Collections of simple types have no items to descend into; they are validated
@@ -131,26 +180,21 @@ begin
           if(lValidateResult.Key.Trim.IsEmpty or lValidateResult.Value.Trim.IsEmpty)then
             continue;
 
-          // create validate results if not exists
-          if not Assigned(Result) then
-            Result := TValidateResults.Create([doOwnsValues]);
-
-          // verify if validate result is register to the property name
-          if Result.TryGetValue(lValidateResult.Key, lItem) then
-          begin
-            // if so , insert new validation observation in
-            lItem.Add(lValidateResult.Value);
-            continue;
-          end;
-
-          // else , create new validation result
-          lItem := TList<String>.Create;
-          lItem.Add(lValidateResult.Value);
-
-          Result.Add(
-            lValidateResult.Key,
-            lItem);
+          AddError(Result, lValidateResult.Key, lValidateResult.Value);
         end;
+      end;
+
+      // object-level rules (several fields at once). They run even when attributes failed,
+      // so the caller receives every error in a single pass.
+      if Supports(AObject, IValidatable, lValidatable) then
+      begin
+        lCollector := TValidationErrors.Create;
+        lErrors    := lCollector;
+
+        lValidatable.Validate(lErrors);
+
+        for lObjectError in lCollector.Items do
+          AddError(Result, lObjectError.Key, lObjectError.Value);
       end;
     except
       // never leak a half-built result if a validation raises

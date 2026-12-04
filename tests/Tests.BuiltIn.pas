@@ -362,8 +362,10 @@ begin
     Assert.AreEqual('codigo invalido', lErros['codigo'][0]);
     Assert.AreEqual('opcao invalida', lErros['opcao'][0]);
     Assert.AreEqual('cpf invalido', lErros['cpf'][0]);
-    // array rule + invalid item, each with its own custom message
-    Assert.AreEqual('quantidade de notas invalida; [1] nota maior que 10', lErros['notas'][0]);
+    // two attributes on the same field: one message each (array rule, then the invalid item)
+    Assert.AreEqual(2, lErros['notas'].Count);
+    Assert.AreEqual('quantidade de notas invalida', lErros['notas'][0]);
+    Assert.AreEqual('[1] nota maior que 10', lErros['notas'][1]);
   finally
     lErros.Free;
     lParser.Free;

@@ -62,6 +62,8 @@ type
   ///     ValidateCount     - number of items of an array or list
   ///
   ///   Instead of returning the message you may raise EValidationError.
+  ///   The user may replace the message of any attribute through the optional
+  ///   AMessage constructor parameter (the framework substitutes it).
   ///   Types you do not override are always valid. Arrays and lists are
   ///   validated item by item: each item goes through the method of its type.
   ///   The field name is attached by the framework.
@@ -71,6 +73,9 @@ type
   /// </summary>
   TCustomAttributeValidation = class(TCustomAttribute)
   strict private
+    FMessage: String;
+    /// <summary>Replaces a non-empty error by the custom message, when there is one</summary>
+    function Customize(const AError: String): String;
     /// <summary>Sends one value to the method of its type</summary>
     function ValidateByKind(const AValue: TValue): String;
     /// <summary>Same, turning an EValidationError into the error message</summary>
@@ -78,6 +83,17 @@ type
     /// <summary>Validates the count and every item of an array or list</summary>
     function ValidateItems(const AFieldName: String; const AItems: TValue): TValidateResult;
   public
+    /// <summary>
+    ///   AMessage (optional) replaces the default error message of the attribute:
+    ///   [NotEmpty('name is required')]. Every attribute accepts it as its last
+    ///   parameter; a custom validator without its own constructor gets it for free
+    ///   (one with its own constructor can call inherited Create(AMessage)).
+    ///   The framework applies it to every error of the attribute (the array rule
+    ///   and each item included); calling a Validate* method directly returns the
+    ///   original message.
+    /// </summary>
+    constructor Create(const AMessage: String = '');
+
     /// <summary>Used by the framework: validates a property of AObject.</summary>
     function Check(AObject: TObject; AValue: TRttiProperty): TValidateResult;
 
@@ -121,8 +137,8 @@ type
     function ValidateInteger(const AValue: Int64): String; override;
     function ValidateFloat(const AValue: Extended): String; override;
     function ValidateString(const AValue: String): String; override;
-    constructor Create(AMin: Extended; AMax: Extended); overload;
-    constructor Create(AMin: Int64; AMax: Int64); overload;
+    constructor Create(AMin: Extended; AMax: Extended; const AMessage: String = ''); overload;
+    constructor Create(AMin: Int64; AMax: Int64; const AMessage: String = ''); overload;
   end;
 
   /// <summary>
@@ -136,8 +152,8 @@ type
   public
     function ValidateInteger(const AValue: Int64): String; override;
     function ValidateFloat(const AValue: Extended): String; override;
-    constructor Create(ALimit: Extended); overload;
-    constructor Create(ALimit: Int64); overload;
+    constructor Create(ALimit: Extended; const AMessage: String = ''); overload;
+    constructor Create(ALimit: Int64; const AMessage: String = ''); overload;
   end;
 
   /// <summary>
@@ -151,8 +167,8 @@ type
   public
     function ValidateInteger(const AValue: Int64): String; override;
     function ValidateFloat(const AValue: Extended): String; override;
-    constructor Create(ALimit: Extended); overload;
-    constructor Create(ALimit: Int64); overload;
+    constructor Create(ALimit: Extended; const AMessage: String = ''); overload;
+    constructor Create(ALimit: Int64; const AMessage: String = ''); overload;
   end;
 
   /// <summary>
@@ -165,7 +181,7 @@ type
     FMax: Integer;
   public
     function ValidateString(const AValue: String): String; override;
-    constructor Create(AMin: Integer; AMax: Integer);
+    constructor Create(AMin: Integer; AMax: Integer; const AMessage: String = '');
   end;
 
   /// <summary>String length must be at most the limit.</summary>
@@ -174,7 +190,7 @@ type
     FMax: Integer;
   public
     function ValidateString(const AValue: String): String; override;
-    constructor Create(AMax: Integer);
+    constructor Create(AMax: Integer; const AMessage: String = '');
   end;
 
   /// <summary>
@@ -185,10 +201,9 @@ type
   Regex = class(TCustomAttributeValidation)
   private
     FPattern: String;
-    FMessage: String;
   public
     function ValidateString(const AValue: String): String; override;
-    constructor Create(APattern: String; AMessage: String = '');
+    constructor Create(const APattern: String; const AMessage: String = '');
   end;
 
   /// <summary>
@@ -213,7 +228,7 @@ type
     function ValidateString(const AValue: String): String; override;
     function ValidateInteger(const AValue: Int64): String; override;
     constructor Create(APossibleValues: String; ASeparator: String = ',';
-      ACaseSensitive: Boolean = False);
+      ACaseSensitive: Boolean = False; const AMessage: String = '');
   end;
 
   /// <summary>String length must be at least the limit.</summary>
@@ -222,7 +237,7 @@ type
     FMin: Integer;
   public
     function ValidateString(const AValue: String): String; override;
-    constructor Create(AMin: Integer);
+    constructor Create(AMin: Integer; const AMessage: String = '');
   end;
 
   /// <summary>Number must be greater than zero (use Min(0) to also accept zero).</summary>
@@ -238,7 +253,7 @@ type
     FMin: Integer;
   public
     function ValidateCount(const ACount: Integer): String; override;
-    constructor Create(AMin: Integer);
+    constructor Create(AMin: Integer; const AMessage: String = '');
   end;
 
   /// <summary>Array/list must have between Min and Max items.</summary>
@@ -248,7 +263,7 @@ type
     FMax: Integer;
   public
     function ValidateCount(const ACount: Integer): String; override;
-    constructor Create(AMin: Integer; AMax: Integer);
+    constructor Create(AMin: Integer; AMax: Integer; const AMessage: String = '');
   end;
 
   /// <summary>
@@ -411,6 +426,20 @@ end;
 
 { TCustomAttributeValidation }
 
+constructor TCustomAttributeValidation.Create(const AMessage: String);
+begin
+  inherited Create;
+  FMessage := AMessage;
+end;
+
+function TCustomAttributeValidation.Customize(const AError: String): String;
+begin
+  if AError.Trim.IsEmpty or FMessage.Trim.IsEmpty then
+    Result := AError
+  else
+    Result := FMessage;
+end;
+
 function TCustomAttributeValidation.Check(AObject: TObject;
   AValue: TRttiProperty): TValidateResult;
 var
@@ -441,11 +470,11 @@ end;
 function TCustomAttributeValidation.ValidateByType(const AValue: TValue): String;
 begin
   try
-    Result := Self.ValidateByKind(AValue);
+    Result := Self.Customize(Self.ValidateByKind(AValue));
   except
     // invalid data reported by exception; every other exception propagates
     on E: EValidationError do
-      Result := ErrorMessage(E);
+      Result := Self.Customize(ErrorMessage(E));
   end;
 end;
 
@@ -493,10 +522,10 @@ begin
 
   // the rule for the whole array first, then one "[index] message" per invalid item
   try
-    lError := Self.ValidateCount(lCount);
+    lError := Self.Customize(Self.ValidateCount(lCount));
   except
     on E: EValidationError do
-      lError := ErrorMessage(E);
+      lError := Self.Customize(ErrorMessage(E));
   end;
 
   for I := 0 to Pred(lCount) do
@@ -597,8 +626,9 @@ begin
     Result := Format('value must be between %g and %g', [Self.MinExtended, Self.MaxExtended]);
 end;
 
-constructor Between.Create(AMin, AMax: Extended);
+constructor Between.Create(AMin, AMax: Extended; const AMessage: String);
 begin
+  inherited Create(AMessage);
   Self.MinExtended := AMin;
   Self.MaxExtended := AMax;
 
@@ -614,8 +644,9 @@ begin
     Dec(Self.MaxInt64);
 end;
 
-constructor Between.Create(AMin, AMax: Int64);
+constructor Between.Create(AMin, AMax: Int64; const AMessage: String);
 begin
+  inherited Create(AMessage);
   Self.MinInt64 := AMin;
   Self.MaxInt64 := AMax;
 
@@ -627,8 +658,9 @@ end;
 
 { MinAttribute }
 
-constructor MinAttribute.Create(ALimit: Extended);
+constructor MinAttribute.Create(ALimit: Extended; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FLimitExtended := ALimit;
 
   // ceil(ALimit): the smallest integer that satisfies the limit
@@ -637,8 +669,9 @@ begin
     Inc(FLimitInt64);
 end;
 
-constructor MinAttribute.Create(ALimit: Int64);
+constructor MinAttribute.Create(ALimit: Int64; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FLimitInt64    := ALimit;
   FLimitExtended := ALimit;
 end;
@@ -659,8 +692,9 @@ end;
 
 { MaxAttribute }
 
-constructor MaxAttribute.Create(ALimit: Extended);
+constructor MaxAttribute.Create(ALimit: Extended; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FLimitExtended := ALimit;
 
   // floor(ALimit): the largest integer that satisfies the limit
@@ -669,8 +703,9 @@ begin
     Dec(FLimitInt64);
 end;
 
-constructor MaxAttribute.Create(ALimit: Int64);
+constructor MaxAttribute.Create(ALimit: Int64; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FLimitInt64    := ALimit;
   FLimitExtended := ALimit;
 end;
@@ -691,8 +726,9 @@ end;
 
 { StringLength }
 
-constructor StringLength.Create(AMin, AMax: Integer);
+constructor StringLength.Create(AMin, AMax: Integer; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FMin := AMin;
   FMax := AMax;
 end;
@@ -706,8 +742,9 @@ end;
 
 { MaxLength }
 
-constructor MaxLength.Create(AMax: Integer);
+constructor MaxLength.Create(AMax: Integer; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FMax := AMax;
 end;
 
@@ -720,10 +757,10 @@ end;
 
 { Regex }
 
-constructor Regex.Create(APattern, AMessage: String);
+constructor Regex.Create(const APattern, AMessage: String);
 begin
+  inherited Create(AMessage);
   FPattern := APattern;
-  FMessage := AMessage;
 end;
 
 function Regex.ValidateString(const AValue: String): String;
@@ -733,12 +770,7 @@ begin
   if AValue.IsEmpty then Exit;
 
   if not TRegEx.IsMatch(AValue, FPattern) then
-  begin
-    if FMessage.IsEmpty then
-      Result := 'value does not match the expected format'
-    else
-      Result := FMessage;
-  end;
+    Result := 'value does not match the expected format';
 end;
 
 { Email }
@@ -756,10 +788,11 @@ end;
 { MustBeIn }
 
 constructor MustBeIn.Create(APossibleValues: String; ASeparator: String;
-  ACaseSensitive: Boolean);
+  ACaseSensitive: Boolean; const AMessage: String);
 var
   I: Integer;
 begin
+  inherited Create(AMessage);
   FCaseSensitive  := ACaseSensitive;
   FPossibleValues := APossibleValues.Split([ASeparator]);
 
@@ -796,8 +829,9 @@ end;
 
 { MinLength }
 
-constructor MinLength.Create(AMin: Integer);
+constructor MinLength.Create(AMin: Integer; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FMin := AMin;
 end;
 
@@ -826,8 +860,9 @@ end;
 
 { MinItems }
 
-constructor MinItems.Create(AMin: Integer);
+constructor MinItems.Create(AMin: Integer; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FMin := AMin;
 end;
 
@@ -840,8 +875,9 @@ end;
 
 { ItemCount }
 
-constructor ItemCount.Create(AMin, AMax: Integer);
+constructor ItemCount.Create(AMin, AMax: Integer; const AMessage: String);
 begin
+  inherited Create(AMessage);
   FMin := AMin;
   FMax := AMax;
 end;

@@ -10,6 +10,7 @@ que devolve a mensagem de erro.
 - [Instalação](#instalação)
 - [Uso rápido](#uso-rápido)
 - [Atributos disponíveis](#atributos-disponíveis)
+- [Mensagem de erro personalizada](#mensagem-de-erro-personalizada)
 - [Formato dos erros](#formato-dos-erros)
 - [Tipos suportados](#tipos-suportados)
 - [Criando seu próprio validador](#criando-seu-próprio-validador)
@@ -115,6 +116,25 @@ Notas:
 - `Min` e `Max` são classes chamadas `MinAttribute` e `MaxAttribute` (o Delphi aceita `[Min(18)]` normalmente),
   então não colidem com `System.Math.Min`/`Max`.
 - A classe se chama `StringLength` (e não `Length`) para não esconder `System.Length`.
+
+## Mensagem de erro personalizada
+
+Todo atributo aceita, como **último parâmetro opcional**, a mensagem a usar no lugar da padrão:
+
+```pascal
+[NotEmpty('informe o nome')]
+[Between(18, 100, 'idade fora do permitido')]
+[Regex('^[A-Z]{3}$', 'código inválido')]
+[MustBeIn('a,b', ',', False, 'opção inválida')]   // aqui é preciso informar separador e caseSensitive antes
+[ItemCount(1, 5, 'envie de 1 a 5 itens')]
+```
+
+- A mensagem vale para todos os erros daquele atributo: a regra do array e cada item (`[1] sua mensagem`).
+- Mensagem vazia (ou omitida) mantém o texto padrão.
+- Um validador próprio **sem construtor** já aceita a mensagem (`[MeuValidador('texto')]`). Se ele tem construtor,
+  declare `const AMessage: String = ''` como último parâmetro e chame `inherited Create(AMessage)`.
+- Quem faz a troca é o framework. Chamando `ValidateString` & cia. direto (como nos testes de unidade do seu
+  validador), você recebe a mensagem original.
 
 ## Formato dos erros
 

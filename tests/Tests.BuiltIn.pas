@@ -23,6 +23,35 @@ type
     property itens: TArray<Integer> read Fitens write Fitens;
   end;
 
+  TComMensagens = class
+  private
+    Fnome: string;
+    Fidade: Integer;
+    Fcodigo: string;
+    Fnotas: TArray<Integer>;
+    Fopcao: string;
+    Fcpf: string;
+  public
+    [NotEmpty('informe o nome')]
+    property nome: string read Fnome write Fnome;
+
+    [Between(18, 100, 'idade fora do permitido')]
+    property idade: Integer read Fidade write Fidade;
+
+    [Regex('^[A-Z]{3}$', 'codigo invalido')]
+    property codigo: string read Fcodigo write Fcodigo;
+
+    [ItemCount(1, 2, 'quantidade de notas invalida')]
+    [Max(10, 'nota maior que 10')]
+    property notas: TArray<Integer> read Fnotas write Fnotas;
+
+    [MustBeIn('a,b', ',', False, 'opcao invalida')]
+    property opcao: string read Fopcao write Fopcao;
+
+    [Cpf('cpf invalido')]
+    property cpf: string read Fcpf write Fcpf;
+  end;
+
   /// <summary>
   ///   Tests of the validators that come with the library (MinLength, Positive, MinItems, ItemCount,
   ///   Required, AssertTrue, Past, Future, Url, Uuid, IPv4, Numeric, Alphanumeric, Cpf, Cnpj).
@@ -70,6 +99,17 @@ type
     /// <summary>The new validators work through Parser&lt;T&gt; on a field, with array items.</summary>
     [Test]
     procedure WorksThroughParser;
+    /// <summary>
+    ///   A custom message replaces the default one on every kind of attribute (NotEmpty, Between, Regex,
+    ///   MustBeIn, Cpf), on the array rule and on each array item.
+    /// </summary>
+    [Test]
+    procedure CustomMessageReplacesDefault;
+    /// <summary>
+    ///   A valid value produces no error even when a custom message is set.
+    /// </summary>
+    [Test]
+    procedure CustomMessageNotUsedWhenValid;
   end;
 
 implementation
@@ -302,6 +342,43 @@ begin
     Assert.AreEqual('length must be at least 3', lErros['nome'][0]);
     Assert.AreEqual('value must be a valid URL (http or https)', lErros['site'][0]);
     Assert.AreEqual('[1] value must be positive', lErros['itens'][0]);
+  finally
+    lErros.Free;
+    lParser.Free;
+  end;
+end;
+
+procedure TBuiltInTests.CustomMessageReplacesDefault;
+var
+  lParser: Parser<TComMensagens>;
+  lErros : TValidateResults;
+begin
+  lParser := '{"nome": "", "idade": 5, "codigo": "x", "notas": [1, 20, 3], "opcao": "z", "cpf": "1"}';
+  lErros  := lParser.ValidateFields;
+  try
+    Assert.IsNotNull(lErros);
+    Assert.AreEqual('informe o nome', lErros['nome'][0]);
+    Assert.AreEqual('idade fora do permitido', lErros['idade'][0]);
+    Assert.AreEqual('codigo invalido', lErros['codigo'][0]);
+    Assert.AreEqual('opcao invalida', lErros['opcao'][0]);
+    Assert.AreEqual('cpf invalido', lErros['cpf'][0]);
+    // array rule + invalid item, each with its own custom message
+    Assert.AreEqual('quantidade de notas invalida; [1] nota maior que 10', lErros['notas'][0]);
+  finally
+    lErros.Free;
+    lParser.Free;
+  end;
+end;
+
+procedure TBuiltInTests.CustomMessageNotUsedWhenValid;
+var
+  lParser: Parser<TComMensagens>;
+  lErros : TValidateResults;
+begin
+  lParser := '{"nome": "Ana", "idade": 30, "codigo": "ABC", "notas": [1], "opcao": "A", "cpf": "529.982.247-25"}';
+  lErros  := lParser.ValidateFields;
+  try
+    Assert.IsNull(lErros);
   finally
     lErros.Free;
     lParser.Free;

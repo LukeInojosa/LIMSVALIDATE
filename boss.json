@@ -6,6 +6,6 @@
 	"mainsrc": "./src",
 	"projects": [],
 	"dependencies": {
-		"https://github.com/LukeInojosa/GBJSON.git": "^1.0.0"
+		"https://github.com/willder-root/GBJSON.git": ">=1.0.0"
 	}
 }

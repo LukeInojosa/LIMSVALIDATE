@@ -13,6 +13,7 @@ uses
   DUnitX.TestFramework,
   Lims.Validate.Parser in 'src\Lims.Validate.Parser.pas',
   Tests in 'tests\Tests.pas',
+  Tests.BuiltIn in 'tests\Tests.BuiltIn.pas',
   Lims.Validate.Attributes in 'src\Lims.Validate.Attributes.pas';
 
 var

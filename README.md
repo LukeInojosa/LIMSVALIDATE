@@ -92,6 +92,20 @@ lErros := ValidateProperties(meuObjeto);
 | `[Regex(padrão, mensagem?)]` | string | Precisa casar com a expressão (não ancorada: use `^` e `$`). Vazio é aceito |
 | `[Email]` | string | Formato de e-mail. Vazio é aceito |
 | `[MustBeIn('a,b,c', separador?, caseSensitive?)]` | string, inteiros | Valor precisa estar na lista. Itens têm trim; ignora maiúsculas por padrão |
+| `[MinLength(n)]` | string | Comprimento mínimo |
+| `[Positive]` | inteiros, float | Valor maior que zero (use `Min(0)` para aceitar o zero) |
+| `[MinItems(n)]` | array, lista | Pelo menos `n` itens |
+| `[ItemCount(min, max)]` | array, lista | Quantidade de itens dentro do intervalo |
+| `[Required]` | objeto | Objeto aninhado não pode ser `nil` (para string use `NotEmpty`) |
+| `[AssertTrue]` | Boolean | Precisa ser `True` (ex.: aceite dos termos) |
+| `[Past]` / `[Future]` | TDateTime, TDate, TTime | Data/hora no passado / no futuro (comparada com `Now`) |
+| `[Url]` | string | URL absoluta `http` ou `https`. Vazio é aceito |
+| `[Uuid]` | string | UUID no formato `8-4-4-4-12`, sem chaves. Vazio é aceito |
+| `[IPv4]` | string | Endereço IPv4 (`a.b.c.d`, cada parte de 0 a 255). Vazio é aceito |
+| `[Numeric]` | string | Somente dígitos (`0-9`). Vazio é aceito |
+| `[Alphanumeric]` | string | Somente letras e dígitos (`A-Z`, `a-z`, `0-9`). Vazio é aceito |
+| `[Cpf]` | string | CPF válido (dígitos verificadores), com ou sem máscara. Vazio é aceito |
+| `[Cnpj]` | string | CNPJ válido, com ou sem máscara. Aceita o CNPJ alfanumérico. Vazio é aceito |
 
 Notas:
 

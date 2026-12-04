@@ -138,6 +138,7 @@
         </DelphiCompile>
         <DCCReference Include="src\Lims.Validate.Parser.pas"/>
         <DCCReference Include="tests\Tests.pas"/>
+        <DCCReference Include="tests\Tests.BuiltIn.pas"/>
         <DCCReference Include="src\Lims.Validate.Attributes.pas"/>
         <BuildConfiguration Include="Release">
             <Key>Cfg_2</Key>

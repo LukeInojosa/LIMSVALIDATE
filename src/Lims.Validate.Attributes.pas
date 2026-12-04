@@ -216,12 +216,134 @@ type
       ACaseSensitive: Boolean = False);
   end;
 
+  /// <summary>String length must be at least the limit.</summary>
+  MinLength = class(TCustomAttributeValidation)
+  private
+    FMin: Integer;
+  public
+    function ValidateString(const AValue: String): String; override;
+    constructor Create(AMin: Integer);
+  end;
+
+  /// <summary>Number must be greater than zero (use Min(0) to also accept zero).</summary>
+  Positive = class(TCustomAttributeValidation)
+  public
+    function ValidateInteger(const AValue: Int64): String; override;
+    function ValidateFloat(const AValue: Extended): String; override;
+  end;
+
+  /// <summary>Array/list must have at least N items.</summary>
+  MinItems = class(TCustomAttributeValidation)
+  private
+    FMin: Integer;
+  public
+    function ValidateCount(const ACount: Integer): String; override;
+    constructor Create(AMin: Integer);
+  end;
+
+  /// <summary>Array/list must have between Min and Max items.</summary>
+  ItemCount = class(TCustomAttributeValidation)
+  private
+    FMin: Integer;
+    FMax: Integer;
+  public
+    function ValidateCount(const ACount: Integer): String; override;
+    constructor Create(AMin: Integer; AMax: Integer);
+  end;
+
+  /// <summary>
+  ///   Object/nested property is required: it cannot be nil. (A string is checked by
+  ///   NotEmpty.) Other types are accepted.
+  /// </summary>
+  Required = class(TCustomAttributeValidation)
+  public
+    function ValidateValue(const AValue: TValue): String; override;
+  end;
+
+  /// <summary>Boolean must be True (e.g. acceptance of the terms).</summary>
+  AssertTrue = class(TCustomAttributeValidation)
+  public
+    function ValidateBoolean(const AValue: Boolean): String; override;
+  end;
+
+  /// <summary>Date/time must be in the past.</summary>
+  Past = class(TCustomAttributeValidation)
+  public
+    function ValidateDateTime(const AValue: TDateTime): String; override;
+  end;
+
+  /// <summary>Date/time must be in the future.</summary>
+  Future = class(TCustomAttributeValidation)
+  public
+    function ValidateDateTime(const AValue: TDateTime): String; override;
+  end;
+
+  /// <summary>
+  ///   String must be an absolute http or https URL. Empty strings are accepted;
+  ///   combine with NotEmpty to require a value.
+  /// </summary>
+  Url = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>
+  ///   String must be a UUID/GUID in the 8-4-4-4-12 hexadecimal format (no braces).
+  ///   Empty strings are accepted.
+  /// </summary>
+  Uuid = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>String must be an IPv4 address (a.b.c.d). Empty strings are accepted.</summary>
+  IPv4 = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>String must have only digits (0-9). Empty strings are accepted.</summary>
+  Numeric = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>
+  ///   String must have only letters and digits (A-Z, a-z, 0-9). Empty strings are accepted.
+  /// </summary>
+  Alphanumeric = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>
+  ///   String must be a valid Brazilian CPF, with or without mask (123.456.789-09).
+  ///   Empty strings are accepted.
+  /// </summary>
+  Cpf = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>
+  ///   String must be a valid Brazilian CNPJ, with or without mask (12.345.678/0001-95).
+  ///   Supports the alphanumeric CNPJ (letters in the first 12 positions).
+  ///   Empty strings are accepted.
+  /// </summary>
+  Cnpj = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
 
 implementation uses
   GBJSON.RTTI, System.TypInfo, System.RegularExpressions;
 
 const
   EMAIL_PATTERN = '^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$';
+
+  URL_PATTERN  = '^https?://[^\s/$.?#][^\s]*$';
+  UUID_PATTERN = '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$';
+  IPV4_PATTERN = '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$';
 
 function ToResult(const AFieldName, AMessage: String): TValidateResult;
 begin
@@ -237,6 +359,48 @@ begin
   Result := E.Message;
   if Result.Trim.IsEmpty then
     Result := 'invalid value';
+end;
+
+/// <summary>Removes the mask characters of CPF/CNPJ (. - /)</summary>
+function StripMask(const AValue: String): String;
+begin
+  Result := AValue.Replace('.', '').Replace('-', '').Replace('/', '');
+end;
+
+function AllCharsEqual(const AValue: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 1 to Pred(AValue.Length) do
+    if AValue.Chars[I] <> AValue.Chars[0] then
+      Exit(False);
+end;
+
+/// <summary>
+///   Mod 11 check digit of the first ACount chars of AValue (digits or A-Z, value = ord - 48).
+///   ACnpj selects the CNPJ weights (5,4,3,2,9,8...) instead of the CPF ones (10,9,8...).
+/// </summary>
+function CheckDigit(const AValue: String; ACount: Integer; ACnpj: Boolean): Integer;
+var
+  I, lWeight, lSum: Integer;
+begin
+  lSum := 0;
+  for I := 0 to Pred(ACount) do
+  begin
+    if ACnpj then
+      lWeight := ((ACount - 1 - I) mod 8) + 2   // 5,4,3,2,9,8,7... / 6,5,4,3,2,9...
+    else
+      lWeight := ACount + 1 - I;                // 10..2 / 11..2
+
+    lSum := lSum + (Ord(AValue.Chars[I]) - 48) * lWeight;
+  end;
+
+  Result := lSum mod 11;
+  if Result < 2 then
+    Result := 0
+  else
+    Result := 11 - Result;
 end;
 
 function IsDateTimeType(AInfo: PTypeInfo): Boolean;
@@ -628,6 +792,200 @@ end;
 function MustBeIn.ValidateInteger(const AValue: Int64): String;
 begin
   Result := Self.ValidateString(IntToStr(AValue));
+end;
+
+{ MinLength }
+
+constructor MinLength.Create(AMin: Integer);
+begin
+  FMin := AMin;
+end;
+
+function MinLength.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+  if AValue.Length < FMin then
+    Result := Format('length must be at least %d', [FMin]);
+end;
+
+{ Positive }
+
+function Positive.ValidateInteger(const AValue: Int64): String;
+begin
+  Result := '';
+  if AValue <= 0 then
+    Result := 'value must be positive';
+end;
+
+function Positive.ValidateFloat(const AValue: Extended): String;
+begin
+  Result := '';
+  if AValue <= 0 then
+    Result := 'value must be positive';
+end;
+
+{ MinItems }
+
+constructor MinItems.Create(AMin: Integer);
+begin
+  FMin := AMin;
+end;
+
+function MinItems.ValidateCount(const ACount: Integer): String;
+begin
+  Result := '';
+  if ACount < FMin then
+    Result := Format('at least %d items', [FMin]);
+end;
+
+{ ItemCount }
+
+constructor ItemCount.Create(AMin, AMax: Integer);
+begin
+  FMin := AMin;
+  FMax := AMax;
+end;
+
+function ItemCount.ValidateCount(const ACount: Integer): String;
+begin
+  Result := '';
+  if (ACount < FMin) or (ACount > FMax) then
+    Result := Format('items must be between %d and %d', [FMin, FMax]);
+end;
+
+{ Required }
+
+function Required.ValidateValue(const AValue: TValue): String;
+begin
+  Result := '';
+
+  // a nil object comes as an empty TValue (or a class TValue holding nil)
+  if AValue.IsEmpty or ((AValue.Kind = tkClass) and (AValue.AsObject = nil)) then
+    Result := 'value is required';
+end;
+
+{ AssertTrue }
+
+function AssertTrue.ValidateBoolean(const AValue: Boolean): String;
+begin
+  Result := '';
+  if not AValue then
+    Result := 'value must be true';
+end;
+
+{ Past }
+
+function Past.ValidateDateTime(const AValue: TDateTime): String;
+begin
+  Result := '';
+  if AValue >= Now then
+    Result := 'date must be in the past';
+end;
+
+{ Future }
+
+function Future.ValidateDateTime(const AValue: TDateTime): String;
+begin
+  Result := '';
+  if AValue <= Now then
+    Result := 'date must be in the future';
+end;
+
+{ Url }
+
+function Url.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  if not TRegEx.IsMatch(AValue, URL_PATTERN, [roIgnoreCase]) then
+    Result := 'value must be a valid URL (http or https)';
+end;
+
+{ Uuid }
+
+function Uuid.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  if not TRegEx.IsMatch(AValue, UUID_PATTERN) then
+    Result := 'value must be a valid UUID';
+end;
+
+{ IPv4 }
+
+function IPv4.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  if not TRegEx.IsMatch(AValue, IPV4_PATTERN) then
+    Result := 'value must be a valid IPv4 address';
+end;
+
+{ Numeric }
+
+function Numeric.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  if not TRegEx.IsMatch(AValue, '^[0-9]+$') then
+    Result := 'value must contain only digits';
+end;
+
+{ Alphanumeric }
+
+function Alphanumeric.ValidateString(const AValue: String): String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  if not TRegEx.IsMatch(AValue, '^[A-Za-z0-9]+$') then
+    Result := 'value must contain only letters and digits';
+end;
+
+{ Cpf }
+
+function Cpf.ValidateString(const AValue: String): String;
+var
+  lCpf: String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  lCpf := StripMask(AValue);
+
+  if (not TRegEx.IsMatch(lCpf, '^[0-9]{11}$')) or AllCharsEqual(lCpf) or
+     (CheckDigit(lCpf, 9, False)  <> Ord(lCpf.Chars[9])  - 48) or
+     (CheckDigit(lCpf, 10, False) <> Ord(lCpf.Chars[10]) - 48) then
+    Result := 'value must be a valid CPF';
+end;
+
+{ Cnpj }
+
+function Cnpj.ValidateString(const AValue: String): String;
+var
+  lCnpj: String;
+begin
+  Result := '';
+
+  if AValue.IsEmpty then Exit;
+
+  lCnpj := StripMask(AValue).ToUpper;
+
+  // 12 alphanumeric chars + 2 numeric check digits
+  if (not TRegEx.IsMatch(lCnpj, '^[0-9A-Z]{12}[0-9]{2}$')) or AllCharsEqual(lCnpj) or
+     (CheckDigit(lCnpj, 12, True) <> Ord(lCnpj.Chars[12]) - 48) or
+     (CheckDigit(lCnpj, 13, True) <> Ord(lCnpj.Chars[13]) - 48) then
+    Result := 'value must be a valid CNPJ';
 end;
 
 end.

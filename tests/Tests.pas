@@ -390,111 +390,318 @@ type
     property proximo: TNo read Fproximo write Fproximo;
   end;
 
+  /// <summary>
+  ///   Tests of the validation framework: built-in attributes, nested objects, arrays and lists,
+  ///   custom validators (every Validate* method and EValidationError) and cross-field rules.
+  ///   The model classes above are the objects the tests validate.
+  /// </summary>
   [TestFixture]
   TTests = class(TObject)
   public
+    /// <summary>
+    ///   Nothing to prepare: every test builds its own objects.
+    /// </summary>
     [Setup]
     procedure Setup;
+    /// <summary>
+    ///   Nothing to release: every test frees its own objects.
+    /// </summary>
     [TearDown]
     procedure TearDown;
+    // ---- Parser<T> end to end ----
+
+    /// <summary>
+    ///   JSON with invalid data converted by Parser&lt;TUsuario&gt;. Every field fails and all the messages
+    ///   come back: NotEmpty + Between on the same string (two messages on "nome"), Between on an
+    ///   integer, MustBeIn on a string and Between on a Double. The parsed object keeps the values.
+    /// </summary>
     [Test]
     procedure Test1;
+    /// <summary>
+    ///   Valid JSON: ValidateFields returns nil (no errors) and the object has the parsed values.
+    /// </summary>
     [Test]
     procedure Test2;
+    // ---- Between: integer and float limits ----
+
+    /// <summary>
+    ///   Between(0,100) (integer limits) on a Double: 50.5 is valid, 100.5 is not.
+    /// </summary>
     [Test]
     procedure BetweenIntegerLimitsOnFloat;
+    /// <summary>
+    ///   Between(0.5,10.5) (float limits) on an Integer: 0 and 11 are invalid, 1 and 10 are valid.
+    /// </summary>
     [Test]
     procedure BetweenFloatLimitsOnInteger;
+    // ---- Nested objects ----
+
+    /// <summary>
+    ///   Errors of a nested object get the property name as prefix ("cliente.nome", "produto.preco");
+    ///   a valid sibling field has no error. Several rules on one nested field are all reported.
+    /// </summary>
     [Test]
     procedure NestedObjectKeysArePrefixed;
+    /// <summary>
+    ///   A nil nested object is not validated and is not an error.
+    /// </summary>
     [Test]
     procedure NilNestedObjectIsIgnored;
+    /// <summary>
+    ///   A -> B -> A must not loop forever; the error of B is still reported ("proximo.nome").
+    /// </summary>
     [Test]
     procedure CircularReferenceDoesNotLoop;
+    // ---- Arrays (TArray<T>) ----
+
+    /// <summary>
+    ///   Arrays of String, Integer and Double: each item goes through the attribute and only the
+    ///   invalid indexes are reported as "[index] message", joined by "; " in a single entry per field.
+    /// </summary>
     [Test]
     procedure ArrayItemsAreValidated;
+    /// <summary>
+    ///   Arrays whose items are all valid (MustBeIn is case-insensitive) produce no errors.
+    /// </summary>
     [Test]
     procedure ValidArraysPass;
+    /// <summary>
+    ///   A nil array is an array with no items: [NotEmpty] reports "array cannot be empty" and the
+    ///   other attributes (which have no items to check) report nothing.
+    /// </summary>
     [Test]
     procedure NotEmptyRejectsEmptyArray;
+    // ---- Enums ----
+
+    /// <summary>
+    ///   Enums are ignored by the built-in attributes: [NotEmpty] and [Between] on an enum do not
+    ///   raise and do not report errors.
+    /// </summary>
     [Test]
     procedure EnumPropertiesAreIgnored;
+    // ---- Lists (TList<T>, TObjectList<T>) ----
+
+    /// <summary>
+    ///   TObjectList&lt;T&gt; of objects: each item is validated recursively and its errors are keyed
+    ///   "itens[1].nome"; valid items ("itens[0]") have no errors.
+    /// </summary>
     [Test]
     procedure ObjectListItemsAreValidated;
+    /// <summary>
+    ///   TList&lt;String&gt; and TList&lt;Integer&gt; are validated item by item, like arrays ("[1] ...").
+    /// </summary>
     [Test]
     procedure ScalarListsAreValidated;
+    /// <summary>
+    ///   An empty (not nil) list fails [NotEmpty] with "array cannot be empty".
+    /// </summary>
     [Test]
     procedure NotEmptyRejectsEmptyList;
+    /// <summary>
+    ///   A nil list is not validated and does not raise (known limitation, unlike a nil array).
+    /// </summary>
     [Test]
     procedure NilListsAreIgnored;
+    /// <summary>
+    ///   Lists with valid items (scalars and objects) produce no errors.
+    /// </summary>
     [Test]
     procedure ValidListsPass;
+    // ---- Built-in attributes ----
+
+    /// <summary>
+    ///   [StringLength(3,5)]: too short, too long and inside the range.
+    /// </summary>
     [Test]
     procedure StringLengthAttribute;
+    /// <summary>
+    ///   [MaxLength(4)]: too long fails; exactly the limit and empty are valid.
+    /// </summary>
     [Test]
     procedure MaxLengthAttribute;
+    /// <summary>
+    ///   [Regex]: default message, custom message, and an empty string is accepted (use NotEmpty to
+    ///   require a value).
+    /// </summary>
     [Test]
     procedure RegexAttribute;
+    /// <summary>
+    ///   [Email]: several valid and invalid addresses; an empty string is accepted.
+    /// </summary>
     [Test]
     procedure EmailAttribute;
+    /// <summary>
+    ///   [Min]/[Max] on Integer and Double (the limit itself is valid) and [Min(0.5)] on an Integer
+    ///   (0 fails, 1 passes).
+    /// </summary>
     [Test]
     procedure MinAndMaxAttributes;
+    /// <summary>
+    ///   [MustBeIn] trims the items of the list and works on integers; the message lists the options.
+    /// </summary>
     [Test]
     procedure MustBeInTrimsAndAcceptsIntegers;
+    /// <summary>
+    ///   [MustBeIn(..., True)] distinguishes upper and lower case.
+    /// </summary>
     [Test]
     procedure MustBeInCanBeCaseSensitive;
+    // ---- Name of the field in the errors (JSONProp) ----
+
+    /// <summary>
+    ///   The error key is the name of the field in the JSON ([JSONProp]), not the Delphi property name.
+    /// </summary>
     [Test]
     procedure ErrorKeyIsTheJSONName;
+    /// <summary>
+    ///   The JSON name is also used in the prefix of nested objects and of list items
+    ///   ("dados_item.nome", "lista_itens[1].nome").
+    /// </summary>
     [Test]
     procedure NestedKeysUseTheJSONName;
+    // ---- Types the built-in attributes ignore, and static arrays / arrays of objects ----
+
+    /// <summary>
+    ///   [Min]/[NotEmpty] on Boolean, TDateTime and set properties are ignored (no error, no exception).
+    /// </summary>
     [Test]
     procedure BooleanDateAndSetAreIgnored;
+    /// <summary>
+    ///   Static arrays (array[0..2] of Integer) are validated item by item.
+    /// </summary>
     [Test]
     procedure StaticArrayIsValidated;
+    /// <summary>
+    ///   TArray&lt;TItem&gt; (array of objects): each item is validated recursively ("arr[1].nome").
+    /// </summary>
     [Test]
     procedure ArrayOfObjectsIsValidated;
+    // ---- Custom validators (the ones shown in the README) ----
+
+    /// <summary>
+    ///   Custom validator on a string (StartsWith, overrides ValidateString).
+    /// </summary>
     [Test]
     procedure CustomValidatorOnString;
+    /// <summary>
+    ///   Custom validator on Integer (MultipleOf, overrides only ValidateInteger) and on a TArray&lt;Integer&gt;:
+    ///   the invalid items are reported with their index.
+    /// </summary>
     [Test]
     procedure CustomValidatorOnIntegerAndArray;
+    /// <summary>
+    ///   A custom validator works with Parser&lt;T&gt; from a JSON string, like the built-in ones.
+    /// </summary>
     [Test]
     procedure CustomValidatorWorksFromJson;
+    /// <summary>
+    ///   Custom validator on an object property (NotNil, overrides ValidateValue): a nil object fails,
+    ///   an assigned one passes.
+    /// </summary>
     [Test]
     procedure CustomValidatorOnObject;
+    /// <summary>
+    ///   Custom validator on an enum (NotFirstOption, overrides ValidateValue).
+    /// </summary>
     [Test]
     procedure CustomValidatorOnEnum;
+    /// <summary>
+    ///   Custom validator on a TDateTime (FutureDate, overrides ValidateDateTime).
+    /// </summary>
     [Test]
     procedure CustomValidatorOnDate;
+    /// <summary>
+    ///   Custom validator on a Boolean (MustBeTrue, overrides ValidateBoolean).
+    /// </summary>
     [Test]
     procedure CustomValidatorOnBoolean;
+    /// <summary>
+    ///   Rule for the whole array (MaxItems, overrides ValidateCount): the count error and the errors of
+    ///   the items are reported together; it also applies to a TObjectList.
+    /// </summary>
     [Test]
     procedure CustomCountValidator;
+    /// <summary>
+    ///   [NotEmpty] on a list of objects fails when the list is empty.
+    /// </summary>
     [Test]
     procedure NotEmptyAppliesToObjectLists;
+    /// <summary>
+    ///   A validator can be created and called directly, without a class with properties; the types it
+    ///   does not override are always valid.
+    /// </summary>
     [Test]
     procedure ValidatorsCanBeTestedDirectly;
+    // ---- Compile-time and direct use ----
+
+    /// <summary>
+    ///   Compile-time check: System.Math is listed before this library, and Min(1,2)/Max(1,2) still
+    ///   compile because the attributes are MinAttribute/MaxAttribute.
+    /// </summary>
     [Test]
     procedure MinAndMaxDoNotCollideWithSystemMath;
+    // ---- EValidationError and other exceptions ----
+
+    /// <summary>
+    ///   A validator that raises EValidationError (OnlyDigits): the exception message is the field error.
+    /// </summary>
     [Test]
     procedure RaisedValidationErrorBecomesTheMessage;
+    /// <summary>
+    ///   EValidationError on array items and on ValidateCount: the exception of one item does not stop
+    ///   the next ones, and the messages of the two attributes are reported in declaration order.
+    /// </summary>
     [Test]
     procedure RaisedValidationErrorOnArrayItemsAndCount;
+    /// <summary>
+    ///   EValidationError with an empty message becomes "invalid value".
+    /// </summary>
     [Test]
     procedure RaisedValidationErrorWithoutMessageUsesDefault;
+    /// <summary>
+    ///   An exception that is not EValidationError (a bug in the validator) is not swallowed: it
+    ///   reaches the caller of ValidateProperties.
+    /// </summary>
     [Test]
     procedure OtherExceptionsPropagate;
+    /// <summary>
+    ///   Outside the framework (calling ValidateString directly) the EValidationError reaches the caller.
+    /// </summary>
     [Test]
     procedure DirectCallRaisesValidationError;
+    /// <summary>
+    ///   A built-in attribute on a type it cannot validate (record) raises, instead of being ignored.
+    /// </summary>
     [Test]
     procedure UnsupportedTypeRaises;
+    // ---- Cross-field rules (IValidatable) ----
+
+    /// <summary>
+    ///   IValidatable: a broken cross-field rule is reported on the key chosen by the rule; the empty
+    ///   message added by the rule is ignored.
+    /// </summary>
     [Test]
     procedure CrossFieldRuleFails;
+    /// <summary>
+    ///   IValidatable: when the attributes and the rule are satisfied there are no errors.
+    /// </summary>
     [Test]
     procedure CrossFieldRulePasses;
+    /// <summary>
+    ///   IValidatable runs even when attributes failed, and its errors are merged into the same list
+    ///   as the attribute errors of the same field ("fim" gets two messages).
+    /// </summary>
     [Test]
     procedure CrossFieldAndAttributeErrorsMerge;
+    /// <summary>
+    ///   IValidatable on a nested object and on list items: the keys get the same prefix
+    ///   ("principal.confirmacao", "outros[1].fim").
+    /// </summary>
     [Test]
     procedure CrossFieldRuleOnNestedObjects;
+    /// <summary>
+    ///   IValidatable through Parser&lt;T&gt; from a JSON string.
+    /// </summary>
     [Test]
     procedure CrossFieldRuleFromJson;
   end;

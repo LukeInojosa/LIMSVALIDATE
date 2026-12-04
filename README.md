@@ -319,6 +319,41 @@ begin
 end;
 ```
 
+### Exemplo 6: reportar o erro com exceção (opcional)
+
+O jeito recomendado é **retornar** a mensagem, como nos exemplos acima. Mas, se o seu validador chama um código
+que já levanta exceção para dado inválido (um parse de CPF, uma conversão de data), você pode deixar a exceção
+subir: levante `EValidationError` e o framework usa a mensagem como erro do campo (ou do item, em arrays).
+
+```pascal
+type
+  /// <summary>String só pode ter dígitos.</summary>
+  OnlyDigits = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+function OnlyDigits.ValidateString(const AValue: String): String;
+var
+  lChar: Char;
+begin
+  Result := '';
+
+  for lChar in AValue do
+    if not CharInSet(lChar, ['0'..'9']) then
+      raise EValidationError.Create('only digits');   // no lugar de: Result := 'only digits'
+end;
+```
+
+- Funciona em todos os métodos (`ValidateString`, `ValidateInteger`, `ValidateCount`...). Em arrays, a exceção de
+  um item não impede a validação dos próximos.
+- **Só `EValidationError` é capturada.** Qualquer outra exceção (um `nil` não tratado, uma divisão por zero) é um bug
+  do validador e continua subindo para quem chamou `ValidateProperties`.
+- `EValidationError` sem mensagem vira `invalid value`.
+- Exceções são mais lentas e o depurador do Delphi para em cada uma (com "Break on exceptions" ligado). Por isso
+  prefira retornar a string quando o erro é um caso comum, como um campo de formulário preenchido errado.
+- Fora do framework, chamando o método direto (`OnlyDigits.Create.ValidateString('x')`), a exceção chega até você.
+
 ### Usando
 
 ```pascal
@@ -373,8 +408,9 @@ Para testar integrado (nome do campo, arrays, aninhamento), use `ValidatePropert
 
 ### Boas práticas
 
-- **Não lance exceção para dado inválido.** Exceção é para uso incorreto do atributo; dado inválido vira
-  mensagem de erro.
+- **Prefira retornar a mensagem** a levantar exceção para dado inválido (veja o
+  [exemplo 6](#exemplo-6-reportar-o-erro-com-exceção-opcional) para quando a exceção compensa). Para uso incorreto
+  do atributo (tipo não suportado), lance uma exceção comum, que não é `EValidationError`.
 - **Aceite vazio em validadores de formato** (como `Regex` e `Email` fazem) e deixe a obrigatoriedade para o
   `[NotEmpty]`. Assim o campo opcional continua opcional e o desenvolvedor combina as regras como quiser.
 - **Mensagens curtas, estáveis e em minúscula**, como as dos atributos prontos. Quem consome a API pode depender
@@ -387,7 +423,7 @@ Para testar integrado (nome do campo, arrays, aninhamento), use `ValidatePropert
 - **Valide só o valor recebido.** Regras que olham outros campos vão em [`IValidatable`](#regras-entre-campos-ivalidatable).
 
 Os exemplos acima são compilados e testados em `tests/Tests.pas` (`StartsWith`, `MultipleOf`, `FutureDate`,
-`MustBeTrue`, `NotNil`, `MaxItems`...).
+`MustBeTrue`, `NotNil`, `MaxItems`, `OnlyDigits`...).
 
 ## Regras entre campos (IValidatable)
 

@@ -3,7 +3,7 @@ unit Lims.Validate.Attributes;
 interface
 
 uses
-  System.Rtti, System.Generics.Collections, System.Classes;
+  System.Rtti, System.Generics.Collections, System.Classes, System.SysUtils;
 
 type
   TValidateResults = TObjectDictionary<String,TList<String>>;
@@ -37,6 +37,16 @@ type
   end;
 
   /// <summary>
+  ///   Raise it from a Validate* method to report invalid data: the framework
+  ///   catches it and uses its message as the error of the field (or of the item).
+  ///   Any other exception is NOT caught: it is a bug or a wrong use of the
+  ///   attribute and propagates to the caller.
+  ///   Returning the message is the preferred way; raising is handy when the
+  ///   validator calls code that already raises on invalid data (a parser...).
+  /// </summary>
+  EValidationError = class(Exception);
+
+  /// <summary>
   ///   Base class of every validation attribute.
   ///
   ///   TO CREATE YOUR OWN VALIDATOR: inherit from it and override only the
@@ -51,6 +61,7 @@ type
   ///     ValidateValue     - anything else (enum, set, object, record...)
   ///     ValidateCount     - number of items of an array or list
   ///
+  ///   Instead of returning the message you may raise EValidationError.
   ///   Types you do not override are always valid. Arrays and lists are
   ///   validated item by item: each item goes through the method of its type.
   ///   The field name is attached by the framework.
@@ -61,6 +72,8 @@ type
   TCustomAttributeValidation = class(TCustomAttribute)
   strict private
     /// <summary>Sends one value to the method of its type</summary>
+    function ValidateByKind(const AValue: TValue): String;
+    /// <summary>Same, turning an EValidationError into the error message</summary>
     function ValidateByType(const AValue: TValue): String;
     /// <summary>Validates the count and every item of an array or list</summary>
     function ValidateItems(const AFieldName: String; const AItems: TValue): TValidateResult;
@@ -205,7 +218,7 @@ type
 
 
 implementation uses
-  GBJSON.RTTI, System.SysUtils, System.TypInfo, System.RegularExpressions;
+  GBJSON.RTTI, System.TypInfo, System.RegularExpressions;
 
 const
   EMAIL_PATTERN = '^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$';
@@ -216,6 +229,14 @@ begin
     Result := Default(TValidateResult)
   else
     Result := TValidateResult.Create(AFieldName, AMessage);
+end;
+
+/// <summary>The message of an EValidationError ('invalid value' if it has none)</summary>
+function ErrorMessage(E: Exception): String;
+begin
+  Result := E.Message;
+  if Result.Trim.IsEmpty then
+    Result := 'invalid value';
 end;
 
 function IsDateTimeType(AInfo: PTypeInfo): Boolean;
@@ -254,6 +275,17 @@ begin
 end;
 
 function TCustomAttributeValidation.ValidateByType(const AValue: TValue): String;
+begin
+  try
+    Result := Self.ValidateByKind(AValue);
+  except
+    // invalid data reported by exception; every other exception propagates
+    on E: EValidationError do
+      Result := ErrorMessage(E);
+  end;
+end;
+
+function TCustomAttributeValidation.ValidateByKind(const AValue: TValue): String;
 begin
   case AValue.Kind of
     tkChar, tkWChar, tkString, tkLString, tkWString, tkUString:
@@ -296,7 +328,12 @@ begin
     lCount := AItems.GetArrayLength;
 
   // the rule for the whole array first, then one "[index] message" per invalid item
-  lError := Self.ValidateCount(lCount);
+  try
+    lError := Self.ValidateCount(lCount);
+  except
+    on E: EValidationError do
+      lError := ErrorMessage(E);
+  end;
 
   for I := 0 to Pred(lCount) do
   begin

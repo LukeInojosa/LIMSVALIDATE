@@ -66,6 +66,56 @@ type
     function ValidateCount(const ACount: Integer): String; override;
   end;
 
+  /// <summary>Reports invalid data by raising EValidationError.</summary>
+  OnlyDigits = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>Same, for the whole array.</summary>
+  AtMostByException = class(TCustomAttributeValidation)
+  private
+    FMax: Integer;
+  public
+    constructor Create(AMax: Integer);
+    function ValidateCount(const ACount: Integer): String; override;
+  end;
+
+  /// <summary>Raises EValidationError without a message.</summary>
+  FailsWithoutMessage = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  /// <summary>A validator with a bug: raises something that is not EValidationError.</summary>
+  Crashes = class(TCustomAttributeValidation)
+  public
+    function ValidateString(const AValue: String): String; override;
+  end;
+
+  TDocs = class
+  private
+    Fdoc: string;
+    Fcodigos: TArray<String>;
+    Foutro: string;
+  public
+    [OnlyDigits]
+    property doc: string read Fdoc write Fdoc;
+    [OnlyDigits]
+    [AtMostByException(2)]
+    property codigos: TArray<String> read Fcodigos write Fcodigos;
+    [FailsWithoutMessage]
+    property outro: string read Foutro write Foutro;
+  end;
+
+  TComBug = class
+  private
+    Fx: string;
+  public
+    [Crashes]
+    property x: string read Fx write Fx;
+  end;
+
   TPedidoCustom = class
   private
     Fcodigo: string;
@@ -426,6 +476,16 @@ type
     [Test]
     procedure MinAndMaxDoNotCollideWithSystemMath;
     [Test]
+    procedure RaisedValidationErrorBecomesTheMessage;
+    [Test]
+    procedure RaisedValidationErrorOnArrayItemsAndCount;
+    [Test]
+    procedure RaisedValidationErrorWithoutMessageUsesDefault;
+    [Test]
+    procedure OtherExceptionsPropagate;
+    [Test]
+    procedure DirectCallRaisesValidationError;
+    [Test]
     procedure UnsupportedTypeRaises;
     [Test]
     procedure CrossFieldRuleFails;
@@ -531,6 +591,46 @@ begin
   Result := '';
   if ACount > FMax then
     Result := Format('at most %d items', [FMax]);
+end;
+
+{ OnlyDigits }
+
+function OnlyDigits.ValidateString(const AValue: String): String;
+var
+  lChar: Char;
+begin
+  Result := '';
+  for lChar in AValue do
+    if not CharInSet(lChar, ['0'..'9']) then
+      raise EValidationError.Create('only digits');
+end;
+
+{ AtMostByException }
+
+constructor AtMostByException.Create(AMax: Integer);
+begin
+  FMax := AMax;
+end;
+
+function AtMostByException.ValidateCount(const ACount: Integer): String;
+begin
+  Result := '';
+  if ACount > FMax then
+    raise EValidationError.CreateFmt('at most %d items', [FMax]);
+end;
+
+{ FailsWithoutMessage }
+
+function FailsWithoutMessage.ValidateString(const AValue: String): String;
+begin
+  raise EValidationError.Create('');
+end;
+
+{ Crashes }
+
+function Crashes.ValidateString(const AValue: String): String;
+begin
+  raise EArgumentException.Create('bug in the validator');
 end;
 
 { TMochila }
@@ -1627,6 +1727,87 @@ begin
   finally
     lResult.Free;
     lC.Free;
+  end;
+end;
+
+procedure TTests.RaisedValidationErrorBecomesTheMessage;
+var
+  lD: TDocs;
+begin
+  lD := TDocs.Create;
+  try
+    lD.doc := 'abc';
+    Assert.AreEqual('only digits', ErrorOf(lD, 'doc'));
+
+    lD.doc := '123';
+    Assert.AreEqual('', ErrorOf(lD, 'doc'));
+  finally
+    lD.Free;
+  end;
+end;
+
+procedure TTests.RaisedValidationErrorOnArrayItemsAndCount;
+var
+  lD: TDocs;
+begin
+  lD := TDocs.Create;
+  try
+    // the exception of one item does not stop the next items
+    lD.codigos := ['1', 'x', '3', 'y'];
+    Assert.AreEqual('[1] only digits; [3] only digits; at most 2 items', ErrorOf(lD, 'codigos'));
+
+    lD.codigos := ['1', '2'];
+    Assert.AreEqual('', ErrorOf(lD, 'codigos'));
+  finally
+    lD.Free;
+  end;
+end;
+
+procedure TTests.RaisedValidationErrorWithoutMessageUsesDefault;
+var
+  lD: TDocs;
+begin
+  lD := TDocs.Create;
+  try
+    Assert.AreEqual('invalid value', ErrorOf(lD, 'outro'));
+  finally
+    lD.Free;
+  end;
+end;
+
+procedure TTests.OtherExceptionsPropagate;
+var
+  lB: TComBug;
+begin
+  lB := TComBug.Create;
+  try
+    // a bug in a validator is not an invalid value: it must not be swallowed
+    Assert.WillRaise(
+      procedure
+      begin
+        ValidateProperties(lB).Free;
+      end,
+      EArgumentException);
+  finally
+    lB.Free;
+  end;
+end;
+
+procedure TTests.DirectCallRaisesValidationError;
+var
+  lV: OnlyDigits;
+begin
+  lV := OnlyDigits.Create;
+  try
+    // outside the framework the exception reaches the caller
+    Assert.WillRaise(
+      procedure
+      begin
+        lV.ValidateString('x');
+      end,
+      EValidationError);
+  finally
+    lV.Free;
   end;
 end;
 
